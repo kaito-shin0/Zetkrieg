@@ -33,4 +33,5 @@ $on_mod(Loaded) {
     listenForSettingChanges<double>("hud-scale", [](double) { zetkrieg::gameplay::applyDisplaySettings(); });
     listenForSettingChanges<bool>("show-indicators", [](bool) { zetkrieg::gameplay::applyDisplaySettings(); });
     listenForSettingChanges<ccColor3B>("indicator-color", [](ccColor3B) { zetkrieg::gameplay::applyDisplaySettings(); });
+    listenForSettingChanges<std::string>("goal-label", [](std::string) { zetkrieg::gameplay::applyDisplaySettings(); });
 }

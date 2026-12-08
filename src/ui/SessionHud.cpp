@@ -17,7 +17,7 @@ SessionHud* SessionHud::create() {
 bool SessionHud::init() {
     if (!CCNode::init()) return false;
     this->setID("session-hud"_spr);
-    this->setAnchorPoint({0.f, 1.f});
+    this->setAnchorPoint({0.f, 0.f});
     for (int i = 0; i < LINES; ++i) {
         auto* shadow = CCLabelBMFont::create("", "bigFont.fnt");
         shadow->setColor({0, 0, 0});
@@ -104,7 +104,8 @@ void SessionHud::relayout() {
     float const usedLineH = lineH * fit;
 
     this->setContentSize({placed.rect.w, placed.rect.h});
-    this->setPosition({placed.rect.x, placed.rect.y});
+    this->setAnchorPoint({placed.anchorX, placed.anchorY});
+    this->setPosition({placed.nodePositionX(), placed.nodePositionY()});
 
     // Lines are stacked from the top of the block; horizontal alignment follows the anchor.
     float const anchorX = placed.anchorX;

@@ -100,13 +100,18 @@ public:
     float hudScale() const;
     bool showIndicators() const;
     cocos2d::ccColor3B indicatorColor() const;
+    std::string goalLabel() const;
     bool showPauseButton() const;
     void setShowHud(bool v);
     void setHudPositionName(std::string const& name);
     void setHudColor(cocos2d::ccColor3B c);
     void setShowIndicators(bool v);
     void setIndicatorColor(cocos2d::ccColor3B c);
+    void setGoalLabel(std::string const& text);
+    void resetGoalLabel();
     void setShowPauseButton(bool v);
+
+    static constexpr char const* DEFAULT_GOAL_LABEL = "Goal!";
 
     void setAutoJumpEnabled(bool v);
     void setAutoProgression(bool v);

@@ -195,6 +195,7 @@ void ZetkriegPopup::onTab(CCObject* sender) {
 void ZetkriegPopup::rebuild() {
     m_content->removeAllChildren();
     m_webhookInput = nullptr;
+    m_goalLabelInput = nullptr;
     m_sessionScroll = nullptr;
     switch (m_tab) {
         case Tab::Run: buildRunTab(); break;
@@ -575,9 +576,23 @@ void ZetkriegPopup::buildDisplayTab() {
     addButton(menu, ">", L.positionNext, tex::INFO, menu_selector(ZetkriegPopup::onHudPositionNext));
 
     addToggleRow(menu, L.markers, store->showIndicators(), menu_selector(ZetkriegPopup::onToggleIndicators),
-                 "Session markers on the progress bar", "");
+                 "Active session goal marker", "");
 
-    addToggleRow(menu, L.logo, store->showPauseButton(), menu_selector(ZetkriegPopup::onToggleLogo), "Pause menu button (drag to move)", "");
+    addLabel("Goal", L.goalLabelTitle, "bigFont.fnt", .45f, Align::Left);
+    m_goalLabelInput = TextInput::create(L.goalLabelInput.w, "Goal!", "chatFont.fnt");
+    m_goalLabelInput->setCommonFilter(CommonFilter::Any);
+    m_goalLabelInput->setMaxCharCount(40);
+    m_goalLabelInput->setString(store->goalLabel());
+    m_goalLabelInput->setPosition({L.goalLabelInput.midX(), L.goalLabelInput.midY()});
+    Ref<ZetkriegPopup> self = this;
+    m_goalLabelInput->setCallback([self](std::string const& value) {
+        ZetStore::get()->setGoalLabel(value);
+        if (self->getParent()) self->setStatus(value.empty() ? "Goal label cleared" : "Goal label saved", false);
+    });
+    m_content->addChild(m_goalLabelInput, 2);
+    addButton(menu, "Reset", L.resetGoalLabel, tex::NEUTRAL, menu_selector(ZetkriegPopup::onResetGoalLabel));
+
+    addToggleRow(menu, L.logo, store->showPauseButton(), menu_selector(ZetkriegPopup::onToggleLogo), "Pause button (drag to move)", "");
     addButton(menu, "Reset Position", L.resetLogo, tex::NEUTRAL, menu_selector(ZetkriegPopup::onResetLogo));
 
     addButton(menu, "Info Color", L.hudColor, tex::PRIMARY, menu_selector(ZetkriegPopup::onHudColor));
@@ -614,7 +629,16 @@ void ZetkriegPopup::onToggleIndicators(CCObject* sender) {
     bool const on = !static_cast<CCMenuItemToggler*>(sender)->isToggled();
     ZetStore::get()->setShowIndicators(on);
     gameplay::applyDisplaySettings();
-    setStatus(on ? "Session markers shown on the progress bar" : "Session markers hidden", false);
+    setStatus(on ? "Active session goal marker shown" : "Session goal marker hidden", false);
+}
+
+void ZetkriegPopup::onResetGoalLabel(CCObject* sender) {
+    keepAliveThisFrame(sender);
+    auto* store = ZetStore::get();
+    store->resetGoalLabel();
+    if (m_goalLabelInput) m_goalLabelInput->setString(store->goalLabel());
+    gameplay::applyDisplaySettings();
+    setStatus("Goal label reset to Goal!", false);
 }
 
 void ZetkriegPopup::onToggleLogo(CCObject* sender) {

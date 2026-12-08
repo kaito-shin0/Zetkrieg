@@ -17,11 +17,11 @@ Windows, macOS, iOS and Android 32-bit are built as well.
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| Session markers on the progress bar | `src/ui/ProgressMarkers.hpp`, `HudLayout.hpp::buildMarkers` | Children of `PlayLayer::m_progressBar`; one marker per session end of the current run, current session banded; close ends merged; color setting `indicator-color` |
+| Active session goal marker | `src/ui/ProgressMarkers.hpp`, `HudLayout.hpp::resolveSessionGoalPercent` | One marker for the selected session, matched to the loaded level's actual Start Positions; editable persistent `Goal!` label follows the marker color; old marker UI is replaced on refresh |
 | Movable pause-menu button | `src/ui/DragLogoMenu.*` | 6 pt drag threshold, clamped to the screen, saved as window fractions (`logo-position`), hide via `show-pause-button`, reset in the Display tab |
-| In-game session info | `src/ui/SessionHud.*`, `HudLayout.hpp::placeHud` | RUN / SESSION / range / BEST RUN; 6 positions (`hud-position`), color (`hud-color`), size (`hud-scale`); event driven |
+| In-game session info | `src/ui/SessionHud.*`, `HudLayout.hpp::placeHud` | RUN / SESSION / range / BEST RUN; 6 anchor-correct positions (`hud-position`), color (`hud-color`), size (`hud-scale`); responsive safe margins; event driven |
 | Best run | `Progression.hpp::BestRun` | Higher end wins, equal end → longer range, never overwritten by a worse attempt; stored per profile |
-| Display tab | `src/ui/ZetkriegPopup.cpp` | Toggles, position cycler, color pickers (`geode::ColorPickPopup`), All Settings |
+| Display tab | `src/ui/ZetkriegPopup.cpp` | Toggles, position cycler, editable goal text with reset, color pickers (`geode::ColorPickPopup`), All Settings |
 
 Fixes: the Sessions list was positioned by its center (Geode 6 `ScrollLayer` anchor) and spilled outside the popup;
 the pause button fell back to a fixed spot because Node IDs was not installed (`geode.node-ids` is now a dependency).

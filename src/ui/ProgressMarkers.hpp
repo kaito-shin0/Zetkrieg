@@ -1,16 +1,16 @@
 #pragma once
 
-// Session markers on GD's level progress bar (PlayLayer::m_progressBar).
-//
-// The markers are children of the bar sprite, so they follow its position,
+// One active-session goal marker on GD's level progress bar (PlayLayer::m_progressBar).
+// The marker and its label are children of the bar, so they follow its position,
 // scale and visibility (other mods that move or hide the bar keep working).
-// They are rebuilt only when the profile / cursor / settings change.
+// Rebuilds remove the previous container before adding the current goal.
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/PlayLayer.hpp>
 #include <zetkrieg/ui/HudLayout.hpp>
 
 #include "../store/ZetStore.hpp"
+#include "../utils/StartPositions.hpp"
 
 #include <algorithm>
 #include <vector>
@@ -21,8 +21,11 @@ class ProgressMarkers {
 public:
     static constexpr char const* CONTAINER_ID = "zetkrieg-markers";
 
-    // Rebuilds the markers for the profile's current run. nullptr clears them.
-    static void rebuild(PlayLayer* pl, Profile* profile) {
+    // Rebuilds the active session's goal from the current level's actual Start
+    // Positions. `startPositions` comes from ZetPlayLayer's setup-time scan.
+    // A nullptr profile, disabled setting, invalid cursor, or stale goal clears
+    // the old UI and leaves no marker behind.
+    static void rebuild(PlayLayer* pl, Profile* profile, std::vector<StartPosInfo> const& startPositions) {
         using namespace geode::prelude;
         if (!pl || !pl->m_progressBar) return;
         auto* bar = pl->m_progressBar;
@@ -31,12 +34,17 @@ public:
 
         auto* store = ZetStore::get();
         if (!profile || !store->showIndicators() || pl->m_isPlatformer) return;
-        auto const* run = store->currentRun(*profile);
         auto const* session = store->currentSession(*profile);
-        if (!run || !session) return;
+        if (!session) return;
 
-        // Fill geometry: the fill sprite starts `inset` points from the bar's
-        // left edge and spans to the mirrored inset on the right.
+        std::vector<float> actualStartPercentages;
+        actualStartPercentages.reserve(startPositions.size());
+        for (auto const& start : startPositions) actualStartPercentages.push_back(start.percent);
+        auto const goal = layout::resolveSessionGoalPercent(session->to, actualStartPercentages);
+        if (!goal) return;
+
+        // Fill geometry: the fill sprite begins `inset` points from the bar's
+        // left edge and the available range ends at the mirrored inset.
         float const barW = bar->getContentWidth();
         float const barH = bar->getContentHeight();
         if (barW <= 0.f || barH <= 0.f) return;
@@ -46,15 +54,7 @@ public:
             if (fill->getAnchorPoint().x < .01f && x > 0.f && x < barW * .25f) inset = x;
         }
         float const span = std::max(1.f, barW - 2.f * inset);
-        auto const toX = [&](float percent) { return inset + span * std::clamp(percent, 0.f, 100.f) / 100.f; };
-
-        std::vector<float> ends;
-        ends.reserve(run->sessions.size());
-        for (auto const& s : run->sessions)
-            if (s.consider) ends.push_back(s.to);
-        // Merge ends closer than ~1 marker width (percent of the bar).
-        float const minGap = std::max(.6f, 3.f / span * 100.f);
-        auto const markers = layout::buildMarkers(ends, session->to, minGap);
+        float const goalX = inset + span * *goal / 100.f;
 
         auto* container = CCNode::create();
         container->setID(CONTAINER_ID);
@@ -64,22 +64,25 @@ public:
         bar->addChild(container, 10);
 
         ccColor3B const color = store->indicatorColor();
+        float const markerW = 2.5f;
+        float const markerH = barH + 4.f;
+        auto* marker = CCLayerColor::create(ccc4(color.r, color.g, color.b, 255), markerW, markerH);
+        marker->setPosition({goalX - markerW * .5f, (barH - markerH) * .5f});
+        container->addChild(marker, 1);
 
-        // Current session: translucent band from `from` to `to`.
-        float const x0 = toX(session->from);
-        float const x1 = toX(session->to);
-        if (x1 - x0 > 1.f) {
-            auto* band = CCLayerColor::create(ccc4(color.r, color.g, color.b, 70), x1 - x0, std::max(1.f, barH - 2.f));
-            band->setPosition({x0, 1.f});
-            container->addChild(band, 0);
-        }
-
-        for (auto const& m : markers) {
-            float const w = m.merged > 1 ? 3.f : 2.f;
-            float const h = m.current ? barH + 4.f : barH + 1.f;
-            auto* mark = CCLayerColor::create(ccc4(color.r, color.g, color.b, m.current ? 255 : 215), w, h);
-            mark->setPosition({toX(m.percent) - w * .5f, (barH - h) * .5f});
-            container->addChild(mark, 1);
+        std::string const labelText = store->goalLabel();
+        if (!labelText.empty()) {
+            if (auto* label = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt")) {
+                auto const labelSize = label->getContentSize();
+                float scale = .45f;
+                if (labelSize.width > 0.f) scale = std::min(scale, barW / labelSize.width);
+                label->setScale(std::max(scale, .1f));
+                label->setAnchorPoint({.5f, .5f});
+                label->setColor(color);
+                float const scaledHeight = labelSize.height * label->getScale();
+                label->setPosition({goalX, barH + scaledHeight * .5f + 5.f});
+                container->addChild(label, 2);
+            }
         }
     }
 

@@ -108,12 +108,12 @@ class $modify(ZetPlayLayer, PlayLayer) {
     void refreshOverlays() {
         auto* profile = ZetStore::get()->profileForKey(m_fields->levelKey);
         if (m_fields->hud) m_fields->hud->refresh(profile);
-        ui::ProgressMarkers::rebuild(this, profile);
+        ui::ProgressMarkers::rebuild(this, profile, m_fields->startPositions);
     }
 
     void applyDisplaySettings() {
         if (m_fields->hud) m_fields->hud->applySettings(m_isPracticeMode);
-        ui::ProgressMarkers::rebuild(this, ZetStore::get()->profileForKey(m_fields->levelKey));
+        ui::ProgressMarkers::rebuild(this, ZetStore::get()->profileForKey(m_fields->levelKey), m_fields->startPositions);
     }
 
     void startGame() {

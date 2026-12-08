@@ -167,41 +167,52 @@ int main(int argc, char** argv) {
         check(run.prev.w >= 90.f && run.jump.w >= 100.f, ctx + " navigation buttons wide enough");
         check(f.tabs[0].w >= 52.f, ctx + " tabs wide enough for labels");
 
-        // In-game HUD: six positions, with and without practice mode.
+        // In-game HUD: six positions, with and without practice mode. Check
+        // the node's anchor-transformed bounds, not only the requested rect.
         Rect const screenRect{0.f, 0.f, s.w, s.h};
         for (int pi = 0; pi < HUD_POSITION_COUNT; ++pi) {
             auto const pos = static_cast<HudPosition>(pi);
             for (bool practice : {false, true}) {
                 // typical block: 4 lines of bigFont at scale .45 ("BEST RUN: 82.87% - 100.00%")
                 auto const pl = placeHud(s.w, s.h, pos, 190.f, 64.f, practice);
+                Rect const actual = pl.boundsFromNodeAnchor();
                 std::string const hctx = ctx + " hud " + hudPositionName(pos) + (practice ? " (practice)" : "");
-                check(screenRect.contains(pl.rect), hctx + " inside the screen " + fmtRect(pl.rect));
-                check(!pl.rect.intersects(progressRowRect(s.w, s.h)), hctx + " clear of the progress bar row");
-                check(!pl.rect.intersects(pauseButtonRect(s.w, s.h)), hctx + " clear of the pause button");
+                check(std::fabs(actual.x - pl.rect.x) < 1e-3f && std::fabs(actual.y - pl.rect.y) < 1e-3f,
+                      hctx + " node anchor produces requested bounds " + fmtRect(actual));
+                check(screenRect.contains(actual), hctx + " inside the screen " + fmtRect(actual));
+                check(!actual.intersects(progressRowRect(s.w, s.h)), hctx + " clear of the progress bar row");
+                check(!actual.intersects(pauseButtonRect(s.w, s.h)), hctx + " clear of the pause button");
+                check(actual.y >= HUD_MARGIN - 1e-3f, hctx + " bottom safe margin");
+                check(actual.maxY() <= s.h - PROGRESS_ROW_HEIGHT - 2.f + 1e-3f, hctx + " top safe margin");
                 if (practice && pos == HudPosition::BottomRight)
-                    check(!pl.rect.intersects(practiceButtonsRect(s.w)), hctx + " clear of the practice buttons");
-                check(pl.rect.w >= 150.f && pl.rect.h >= 60.f, hctx + " not shrunk " + fmtRect(pl.rect));
-                check(pl.rect.x >= HUD_MARGIN - 1e-3f && pl.rect.maxX() <= s.w - HUD_MARGIN + 1e-3f, hctx + " horizontal margin");
+                    check(!actual.intersects(practiceButtonsRect(s.w)), hctx + " clear of the practice buttons");
+                check(actual.w >= 150.f && actual.h >= 60.f, hctx + " not shrunk " + fmtRect(actual));
+                check(actual.x >= HUD_MARGIN - 1e-3f && actual.maxX() <= s.w - HUD_MARGIN + 1e-3f, hctx + " horizontal margin");
             }
             check(hudPositionFromName(hudPositionName(pos)) == pos, "hud position name round trip");
         }
         // An oversized block is clamped into the available area instead of leaving the screen.
         auto const big = placeHud(s.w, s.h, HudPosition::BottomCenter, s.w * 2.f, s.h * 2.f, false);
-        check(screenRect.contains(big.rect), ctx + " oversized hud clamped");
+        check(screenRect.contains(big.boundsFromNodeAnchor()), ctx + " oversized hud clamped");
 
         std::printf("%-24s popup %.0fx%.0f  content %.0fx%.0f  tab %.1f\n", s.name, f.width, f.height, f.content.w, f.content.h,
                     f.tabs[0].w);
     }
 
-    // Progress bar markers: edges dropped, close ends merged, current flagged.
+    // Progress marker resolves only the selected session goal against actual
+    // Start Positions; stale goals disappear and the level end remains valid.
     {
-        auto m = buildMarkers({0.f, 10.f, 10.4f, 20.f, 35.f, 100.f}, 20.f, 1.f);
-        check(m.size() == 3, "markers: 0% and 100% dropped, 10/10.4 merged");
-        check(m.size() == 3 && m[0].merged == 2 && std::fabs(m[0].percent - 10.2f) < 0.01f, "merged marker centered");
-        check(m.size() == 3 && m[1].current && std::fabs(m[1].percent - 20.f) < 0.01f, "current session end flagged");
-        check(m.size() == 3 && !m[2].current, "other markers not current");
-        check(buildMarkers({}, 0.f, 1.f).empty(), "no sessions -> no markers");
-        check(buildMarkers({50.f, NAN, 50.f}, 50.f, 1.f).size() == 1, "duplicates merge, NaN ignored");
+        auto first = resolveSessionGoalPercent(25.f, {25.f, 50.f, 75.f});
+        check(first.has_value() && std::fabs(*first - 25.f) < 0.01f, "active session goal resolves to its actual start position");
+        auto next = resolveSessionGoalPercent(50.f, {25.f, 50.f, 75.f});
+        check(next.has_value() && std::fabs(*next - 50.f) < 0.01f, "session switch selects a single new goal");
+        auto near = resolveSessionGoalPercent(49.8f, {25.f, 50.f, 75.f});
+        check(near.has_value() && std::fabs(*near - 50.f) < 0.01f, "goal snaps to the actual start position");
+        check(!resolveSessionGoalPercent(50.f, {25.f, 75.f}).has_value(), "stale goal with no actual start position is hidden");
+        auto end = resolveSessionGoalPercent(100.f, {});
+        check(end.has_value() && std::fabs(*end - 100.f) < 0.01f, "100 percent level-end goal needs no StartPosObject");
+        check(!resolveSessionGoalPercent(NAN, {50.f}).has_value(), "non-finite goal is rejected");
+        check(!resolveSessionGoalPercent(0.f, {0.f, 50.f}).has_value(), "level start is not a goal marker");
         check(nextHudPosition(HudPosition::BottomCenter, 1) == HudPosition::TopLeft, "position cycling wraps");
         check(nextHudPosition(HudPosition::TopLeft, -1) == HudPosition::BottomCenter, "position cycling wraps backwards");
     }

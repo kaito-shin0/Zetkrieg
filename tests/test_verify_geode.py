@@ -51,6 +51,11 @@ class VerifyGeodeTests(unittest.TestCase):
         self.assertIsInstance(self.manifest["dependencies"], dict)
         self.assertEqual(validate_manifest(self.manifest), [])
 
+    def test_goal_label_default_is_exactly_goal_exclamation(self):
+        setting = self.manifest["settings"]["goal-label"]
+        self.assertEqual(setting["type"], "string")
+        self.assertEqual(setting["default"], "Goal!")
+
     def test_legacy_dependency_array_is_rejected(self):
         legacy = dict(self.manifest)
         legacy["dependencies"] = [

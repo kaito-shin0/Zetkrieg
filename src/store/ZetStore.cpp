@@ -449,12 +449,15 @@ ccColor3B ZetStore::hudColor() const { return Mod::get()->getSettingValue<ccColo
 float ZetStore::hudScale() const { return std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("hud-scale")), .3f, .8f); }
 bool ZetStore::showIndicators() const { return Mod::get()->getSettingValue<bool>("show-indicators"); }
 ccColor3B ZetStore::indicatorColor() const { return Mod::get()->getSettingValue<ccColor3B>("indicator-color"); }
+std::string ZetStore::goalLabel() const { return Mod::get()->getSettingValue<std::string>("goal-label"); }
 bool ZetStore::showPauseButton() const { return Mod::get()->getSettingValue<bool>("show-pause-button"); }
 void ZetStore::setShowHud(bool v) { Mod::get()->setSettingValue<bool>("show-hud", v); }
 void ZetStore::setHudPositionName(std::string const& name) { Mod::get()->setSettingValue<std::string>("hud-position", name); }
 void ZetStore::setHudColor(ccColor3B c) { Mod::get()->setSettingValue<ccColor3B>("hud-color", c); }
 void ZetStore::setShowIndicators(bool v) { Mod::get()->setSettingValue<bool>("show-indicators", v); }
 void ZetStore::setIndicatorColor(ccColor3B c) { Mod::get()->setSettingValue<ccColor3B>("indicator-color", c); }
+void ZetStore::setGoalLabel(std::string const& text) { Mod::get()->setSettingValue<std::string>("goal-label", text); }
+void ZetStore::resetGoalLabel() { this->setGoalLabel(DEFAULT_GOAL_LABEL); }
 void ZetStore::setShowPauseButton(bool v) { Mod::get()->setSettingValue<bool>("show-pause-button", v); }
 void ZetStore::setDiscordEnabled(bool v) { Mod::get()->setSettingValue<bool>("discord-enabled", v); }
 void ZetStore::setDiscordAutoRecap(bool v) { Mod::get()->setSettingValue<bool>("discord-auto-recap", v); }

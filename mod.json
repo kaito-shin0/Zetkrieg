@@ -139,14 +139,21 @@
     },
     "show-indicators": {
       "type": "bool",
-      "name": "Session markers on the progress bar",
-      "description": "Mark the end of every session of the current run on the level progress bar and highlight the current session.",
+      "name": "Active session goal marker",
+      "description": "Show only the active session's goal on the level progress bar with an editable label above it.",
       "default": true
     },
     "indicator-color": {
       "type": "color",
       "name": "Session marker color",
       "default": "#ffd700",
+      "enable-if": "show-indicators"
+    },
+    "goal-label": {
+      "type": "string",
+      "name": "Session goal label",
+      "description": "Text shown directly above the active session goal marker.",
+      "default": "Goal!",
       "enable-if": "show-indicators"
     },
     "show-pause-button": {

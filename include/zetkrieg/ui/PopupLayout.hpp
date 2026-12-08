@@ -367,7 +367,8 @@ inline ProfileTab profileTab(Rect const& c, bool hasProfile) {
 struct DisplayTab {
     ToggleRow hud;          // "Session info during gameplay"
     Rect positionLabel, positionPrev, positionNext;
-    ToggleRow markers;      // "Session markers on the progress bar"
+    ToggleRow markers;      // active-session goal marker
+    Rect goalLabelTitle, goalLabelInput, resetGoalLabel;
     ToggleRow logo;         // "Zetkrieg button in the pause menu"
     Rect resetLogo;
     Rect hudColor, markerColor, settings;
@@ -376,19 +377,21 @@ struct DisplayTab {
         return {{"display.hudToggle", hud.toggle, true},       {"display.hudTitle", hud.title},
                 {"display.positionLabel", positionLabel},       {"display.positionPrev", positionPrev, true},
                 {"display.positionNext", positionNext, true},   {"display.markersToggle", markers.toggle, true},
-                {"display.markersTitle", markers.title},        {"display.logoToggle", logo.toggle, true},
-                {"display.logoTitle", logo.title},              {"display.resetLogo", resetLogo, true},
-                {"display.hudColor", hudColor, true},           {"display.markerColor", markerColor, true},
-                {"display.settings", settings, true}};
+                {"display.markersTitle", markers.title},        {"display.goalLabelTitle", goalLabelTitle},
+                {"display.goalLabelInput", goalLabelInput, true}, {"display.resetGoalLabel", resetGoalLabel, true},
+                {"display.logoToggle", logo.toggle, true},       {"display.logoTitle", logo.title},
+                {"display.resetLogo", resetLogo, true},          {"display.hudColor", hudColor, true},
+                {"display.markerColor", markerColor, true},      {"display.settings", settings, true}};
     }
 };
 
 inline DisplayTab displayTab(Rect const& c) {
     auto const r = stackDown(c, {
                                     {30.f, 0.f},       // HUD toggle + position controls
-                                    {30.f, 4.f},       // markers toggle
-                                    {30.f, 4.f},       // logo toggle + reset button
-                                    {30.f, 8.f, 1.f},  // color / settings buttons
+                                    {30.f, 1.f},       // active goal toggle
+                                    {30.f, 1.f},       // editable goal text + reset
+                                    {30.f, 1.f},       // logo toggle + reset button
+                                    {30.f, 1.f, 1.f},  // color / settings buttons
                                 });
     DisplayTab t;
     // Row 1: toggle on the left, position cycler on the right.
@@ -398,14 +401,20 @@ inline DisplayTab displayTab(Rect const& c) {
     t.positionPrev = {cycler.x, cycler.y, 30.f, 30.f};
     t.positionNext = {cycler.maxX() - 30.f, cycler.y, 30.f, 30.f};
     t.positionLabel = {cycler.x + 34.f, cycler.y + 8.f, cycler.w - 68.f, 14.f};
-    // Row 2: markers toggle.
+    // Row 2: active-session goal toggle.
     t.markers = toggleRow(r[1], false);
-    // Row 3: logo toggle + reset position.
-    float const resetW = std::min(150.f, r[2].w * .4f);
-    t.logo = toggleRow({r[2].x, r[2].y, r[2].w - resetW - 8.f, r[2].h}, false);
-    t.resetLogo = {r[2].maxX() - resetW, r[2].y, resetW, 30.f};
-    // Row 4: colors + mod settings.
-    auto const cols = splitRow(r[3], {1.f, 1.f, 1.f}, 8.f);
+    // Row 3: goal label editor, centered between a short title and reset control.
+    float constexpr labelTitleW = 52.f;
+    float constexpr goalResetW = 60.f;
+    t.goalLabelTitle = {r[2].x, r[2].y, labelTitleW, r[2].h};
+    t.goalLabelInput = {r[2].x + labelTitleW + 4.f, r[2].y, r[2].w - labelTitleW - goalResetW - 10.f, r[2].h};
+    t.resetGoalLabel = {r[2].maxX() - goalResetW, r[2].y, goalResetW, r[2].h};
+    // Row 4: logo toggle + reset position.
+    float const resetW = std::min(150.f, r[3].w * .4f);
+    t.logo = toggleRow({r[3].x, r[3].y, r[3].w - resetW - 8.f, r[3].h}, false);
+    t.resetLogo = {r[3].maxX() - resetW, r[3].y, resetW, 30.f};
+    // Row 5: colors + mod settings.
+    auto const cols = splitRow(r[4], {1.f, 1.f, 1.f}, 8.f);
     t.hudColor = cols[0];
     t.markerColor = cols[1];
     t.settings = cols[2];

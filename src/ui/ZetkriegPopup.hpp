@@ -74,6 +74,7 @@ protected:
     void onHudPositionPrev(cocos2d::CCObject*);
     void onHudPositionNext(cocos2d::CCObject*);
     void onToggleIndicators(cocos2d::CCObject* sender);
+    void onResetGoalLabel(cocos2d::CCObject*);
     void onToggleLogo(cocos2d::CCObject* sender);
     void onResetLogo(cocos2d::CCObject*);
     void onHudColor(cocos2d::CCObject*);
@@ -93,6 +94,7 @@ protected:
     cocos2d::CCNode* m_content = nullptr;
     cocos2d::CCLabelBMFont* m_status = nullptr;
     geode::TextInput* m_webhookInput = nullptr;
+    geode::TextInput* m_goalLabelInput = nullptr;
     geode::ScrollLayer* m_sessionScroll = nullptr;
 };
 
