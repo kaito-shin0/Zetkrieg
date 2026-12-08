@@ -29,11 +29,11 @@ bool SessionHud::init() {
         this->addChild(panel, -1);
         m_backdrop = panel;
     } else {
-        auto* panel = CCLayerColor::create({0, 0, 0, 135}, 1.f, 1.f);
-        if (!panel) return false;
-        panel->setAnchorPoint({0.f, 0.f});
-        this->addChild(panel, -1);
-        m_backdrop = panel;
+        auto* fallbackPanel = CCLayerColor::create({0, 0, 0, 135}, 1.f, 1.f);
+        if (!fallbackPanel) return false;
+        fallbackPanel->setAnchorPoint({0.f, 0.f});
+        this->addChild(fallbackPanel, -1);
+        m_backdrop = fallbackPanel;
     }
 
     for (int i = 0; i < LINES; ++i) {
