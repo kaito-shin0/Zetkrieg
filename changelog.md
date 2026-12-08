@@ -1,3 +1,10 @@
+# v1.1.3
+- **Discord recap accuracy:** session rows now show the attempts attributed to that session through its first completion; unfinished sessions show their own current attempts and an In Progress status.
+- **Run completion automation:** automatic recaps now trigger only from the existing RunCompleted progression outcome, are deduplicated by a persistent per-run completion sequence, and queue behind an in-flight webhook request.
+- **Cleaner run summary:** removed Session Start, Session End, and Session Duration from the embed while retaining Current Session, Run Attempts, and Run Playtime. Totals now describe the selected run rather than all historical runs.
+- **Best single-attempt range:** Overall Best Run now displays the saved start and furthest end of the same attempt; the furthest end wins, with longer progress range as the tie-breaker. A new best is flushed to persistent storage immediately.
+- **Long recaps:** session rows are packed into line-safe Discord fields; if Discord's hard embed limit is exceeded, omitted row count is made explicit rather than cutting a line.
+
 # v1.1.2
 - **Redesigned:** the active session goal callout now shows the unchanged vertical marker, a small upward pointer, then the editable label below it.
 - **Polished:** the label uses Geometry Dash's built-in bold `bigFont.fnt`, a subtle marker-color-to-highlight gradient, and a restrained dark shadow; the pointer matches the marker color.

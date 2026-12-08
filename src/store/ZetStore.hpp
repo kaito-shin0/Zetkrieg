@@ -22,8 +22,8 @@ struct Profile {
     bool timeBased = false;            // percentage mode used when generating
     std::vector<core::Run> runs;
     core::Cursor cursor;
-    float bestFromZero = 0.f;          // best attempt that started at 0%
-    core::BestRun bestRun;             // furthest attempt (end first, then longer range)
+    float bestFromZero = 0.f;          // retained for backward compatibility with existing profiles
+    core::BestRun bestRun;             // profile-wide best single attempt [from, to], persisted
     std::time_t createdAt = 0;
     std::vector<std::string> recentRecapKeys; // duplicate protection for auto recaps
 };

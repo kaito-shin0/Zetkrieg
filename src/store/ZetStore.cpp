@@ -76,6 +76,8 @@ matjson::Value runToJson(core::Run const& r) {
     o["id"] = r.id;
     o["number"] = static_cast<double>(r.number);
     o["checked"] = r.checked;
+    o["attempts"] = static_cast<double>(r.attempts);
+    o["timePlayed"] = r.timePlayed;
     o["completionCounter"] = static_cast<double>(r.completionCounter);
     matjson::Value sessions = matjson::Value::array();
     for (auto const& s : r.sessions) sessions.push(sessionToJson(s));
@@ -89,9 +91,22 @@ core::Run runFromJson(matjson::Value const& v) {
     r.number = static_cast<int>(numOr(v, "number", 0));
     r.checked = boolOr(v, "checked", false);
     r.completionCounter = static_cast<int>(numOr(v, "completionCounter", 0));
+    bool const hasRunTotals = v.contains("attempts") && v.contains("timePlayed");
+    r.attempts = static_cast<int>(numOr(v, "attempts", 0));
+    r.timePlayed = numOr(v, "timePlayed", 0.0);
     if (v.contains("sessions")) {
         if (auto arr = v["sessions"].asArray(); arr.isOk()) {
             for (auto const& s : arr.unwrap()) r.sessions.push_back(sessionFromJson(s));
+        }
+    }
+    // Migrate older profiles whose run totals were derived from their session
+    // counters. New writes store run totals independently.
+    if (!hasRunTotals) {
+        r.attempts = 0;
+        r.timePlayed = 0.0;
+        for (auto const& session : r.sessions) {
+            r.attempts += session.attempts;
+            r.timePlayed += session.timePlayed;
         }
     }
     return r;
@@ -283,7 +298,12 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     rec.cursorBefore = cursorOf(profile);
     rec.result = core::assignAttempt(profile.runs, start, end, timePlayed, now);
 
-    if (start <= core::EPS) profile.bestFromZero = std::max(profile.bestFromZero, std::clamp(end, 0.f, 100.f));
+    if (std::isfinite(start) && std::isfinite(end)) {
+        float const safeStart = std::clamp(start, 0.f, 100.f);
+        float const safeEnd = std::clamp(end, 0.f, 100.f);
+        if (safeStart <= core::EPS && safeEnd >= safeStart)
+            profile.bestFromZero = std::max(profile.bestFromZero, safeEnd);
+    }
     rec.newBestRun = core::updateBestRun(profile.bestRun, start, end);
 
     debugLog("attempt {:.2f}% -> {:.2f}% ({:.1f}s): outcome={} run={} session={} rule='{}'", start, end, timePlayed,
@@ -306,7 +326,9 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     rec.cursorAfter = cursor;
     rec.cursorMoved = cursor != rec.cursorBefore;
     profile.cursor = cursor;
-    touch(profile, false); // no disk write per death (Android storage), see flushIfStale
+    // A newly-earned profile best is rare and must survive a game restart;
+    // ordinary attempt updates remain throttled to avoid Android storage churn.
+    touch(profile, rec.newBestRun);
     notifyChanged();
     return rec;
 }
@@ -337,8 +359,7 @@ void ZetStore::restartSession(Profile& profile) {
     auto c = cursorOf(profile);
     if (!core::cursorExists(profile.runs, c)) return;
     auto& run = profile.runs[c.runIndex];
-    core::restartSession(run.sessions[c.sessionIndex]);
-    run.checked = false;
+    core::restartSession(run, static_cast<std::size_t>(c.sessionIndex));
     profile.cursor = core::sanitizeCursor(profile.runs, c, direction());
     touch(profile, true);
     notifyChanged();
@@ -374,11 +395,10 @@ core::Run const* ZetStore::currentRun(Profile& profile) {
 }
 
 bool ZetStore::markRecapSent(Profile& profile, std::string const& key) {
-    if (std::find(profile.recentRecapKeys.begin(), profile.recentRecapKeys.end(), key) != profile.recentRecapKeys.end())
-        return false;
-    profile.recentRecapKeys.push_back(key);
-    if (profile.recentRecapKeys.size() > 64) profile.recentRecapKeys.erase(profile.recentRecapKeys.begin());
-    touch(profile, false);
+    if (!core::claimRecapKey(profile.recentRecapKeys, key)) return false;
+    // Completion recaps are rare; persist the dedupe claim before queuing a
+    // webhook so a repeated completion callback or fast restart cannot resend.
+    touch(profile, true);
     return true;
 }
 

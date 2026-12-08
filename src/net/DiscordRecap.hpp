@@ -7,6 +7,7 @@
 #include "../store/ZetStore.hpp"
 
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <string>
 
@@ -21,8 +22,8 @@ public:
 
     static DiscordRecap* get();
 
-    // trigger: "session", "run" or "manual".
-    // Returns false (and reports why through the callback) when nothing was sent.
+    // trigger: "run" or "manual". Returns false (and reports why through
+    // the callback) when nothing was sent.
     bool sendRecap(Profile& profile, std::string const& trigger, Callback callback = nullptr);
 
     // Sends a tiny test embed to verify the webhook configuration.
@@ -32,13 +33,21 @@ public:
     // duplicate protection.
     void onAttemptRecorded(Profile& profile, AttemptRecord const& record);
 
-    bool isBusy() const { return m_inFlight; }
+    bool isBusy() const { return m_inFlight || !m_autoQueue.empty(); }
 
 private:
+    struct PendingAutomatic {
+        std::string url;
+        std::string jsonBody;
+        Callback callback;
+    };
+
     DiscordRecap() = default;
-    bool post(std::string const& url, std::string const& jsonBody, Callback callback);
+    bool post(std::string const& url, std::string const& jsonBody, Callback callback, bool automatic = false);
+    void sendNextAutomatic();
 
     geode::async::TaskHolder<geode::utils::web::WebResponse> m_task;
+    std::deque<PendingAutomatic> m_autoQueue;
     bool m_inFlight = false;
     std::chrono::steady_clock::time_point m_lastSend{};
 };

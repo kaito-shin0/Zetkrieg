@@ -8,7 +8,7 @@
   },
   "id": "kaito.zetkrieg",
   "name": "Zetkrieg",
-  "version": "v1.1.2",
+  "version": "v1.1.3",
   "developer": "KaitoShin0",
   "description": "Blitzkrieg-style run & session tracker with Auto Jump and Discord recaps",
   "tags": [
@@ -89,7 +89,7 @@
     "discord-auto-recap": {
       "type": "bool",
       "name": "Automatically Send Recap",
-      "description": "Send a recap when a session is passed for the first time and when a run is completed.",
+      "description": "Automatically send one Discord recap when the existing progression tracker marks a run complete.",
       "default": true,
       "enable-if": "discord-enabled"
     },

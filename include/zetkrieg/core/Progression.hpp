@@ -71,6 +71,11 @@ struct Run {
     std::string id;
     int number = 0; // 1-based
     bool checked = false;
+    // Run-wide totals are counted once per assigned attempt, independently of
+    // the per-session counters used by the recap.
+    int attempts = 0;
+    double timePlayed = 0.0;
+    // Monotonic across explicit restarts so completed-run recap IDs stay unique.
     int completionCounter = 0;
     std::vector<Session> sessions;
 };
@@ -309,9 +314,13 @@ inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float en
     res.sessionIndex = static_cast<int>(target - run.sessions.data());
     res.reason = rule;
 
-    // --- stats ---
+    // Count this gameplay attempt exactly once at the run level and once in
+    // the one session selected by the existing progress-boundary assignment.
+    float const creditedTime = std::max(0.f, timePlayed);
+    run.attempts++;
+    run.timePlayed += creditedTime;
     target->attempts++;
-    target->timePlayed += std::max(0.f, timePlayed);
+    target->timePlayed += creditedTime;
     if (target->startedAt == 0) target->startedAt = now;
 
     float const clippedFrom = std::max(start, target->from);
@@ -475,9 +484,23 @@ inline void restartSession(Session& s) {
     s.completionCounter = 0;
 }
 
+// Restarting one session clears only its own contribution to the independent
+// run totals; other sessions and the historical completion sequence survive.
+inline void restartSession(Run& run, std::size_t sessionIndex) {
+    if (sessionIndex >= run.sessions.size()) return;
+    Session& session = run.sessions[sessionIndex];
+    run.attempts = std::max(0, run.attempts - session.attempts);
+    run.timePlayed = std::max(0.0, run.timePlayed - static_cast<double>(session.timePlayed));
+    restartSession(session);
+    run.checked = false;
+}
+
 inline void restartRun(Run& r) {
     r.checked = false;
-    r.completionCounter = 0;
+    r.attempts = 0;
+    r.timePlayed = 0.0;
+    // completionCounter deliberately remains monotonic: a restarted run is a
+    // new completion event and must not reuse an earlier Discord dedupe key.
     for (auto& s : r.sessions) restartSession(s);
 }
 
@@ -493,6 +516,10 @@ struct BestRun {
 
 inline bool isBetterRun(float from, float to, BestRun const& current) {
     if (!(std::isfinite(from) && std::isfinite(to))) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
+    // Keep the values from the same attempt; a backwards/invalid range is not
+    // repaired by swapping endpoints, which could invent a better result.
     if (to <= from + EPS) return false;
     if (!current.valid()) return true;
     if (to > current.to + EPS) return true;
@@ -502,9 +529,12 @@ inline bool isBetterRun(float from, float to, BestRun const& current) {
 
 // Updates `current` when the attempt is better; returns true when it changed.
 inline bool updateBestRun(BestRun& current, float from, float to) {
+    if (!std::isfinite(from) || !std::isfinite(to)) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
     if (!isBetterRun(from, to, current)) return false;
-    current.from = std::clamp(from, 0.f, 100.f);
-    current.to = std::clamp(to, 0.f, 100.f);
+    current.from = from;
+    current.to = to;
     return true;
 }
 
@@ -523,12 +553,7 @@ struct Totals {
 };
 
 inline Totals runTotals(Run const& r) {
-    Totals t;
-    for (auto const& s : r.sessions) {
-        t.attempts += s.attempts;
-        t.timePlayed += s.timePlayed;
-    }
-    return t;
+    return {r.attempts, r.timePlayed};
 }
 
 inline Totals profileTotals(std::vector<Run> const& runs) {

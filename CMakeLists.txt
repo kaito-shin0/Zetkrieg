@@ -14,7 +14,7 @@ elseif (NOT ANDROID AND NOT GEODE_TARGET_PLATFORM MATCHES "^Android"
 endif()
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 
-project(zetkrieg VERSION 1.1.2)
+project(zetkrieg VERSION 1.1.3)
 
 # Fail fast if a caller selects an Android Geode target without the matching
 # Android NDK ABI. This prevents a nominal Android64 request from packaging a

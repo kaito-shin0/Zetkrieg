@@ -256,9 +256,9 @@ void ZetkriegPopup::buildRunTab() {
     addLabel(fmt::format("Completed {}/{}  |  Run attempts {}  |  Run time {}  |  {}", meta.currentRunCompleted, meta.currentRunSessions,
                          runTotals.attempts, core::formatDuration(runTotals.timePlayed), autoJump),
              L.stats1, "chatFont.fnt", .65f, Align::Left);
-    addLabel(fmt::format("Session: {} att, {}  |  Total: {} att, {}  |  Best from 0%: {}", session->attempts,
+    addLabel(fmt::format("Session: {} att, {}  |  Total: {} att, {}  |  Best run: {}", session->attempts,
                          core::formatDuration(session->timePlayed), all.attempts, core::formatDuration(all.timePlayed),
-                         core::formatPercent(p->bestFromZero)),
+                         core::formatBestRun(p->bestRun)),
              L.stats2, "chatFont.fnt", .65f, Align::Left)
         ->setOpacity(210);
 
@@ -494,7 +494,7 @@ void ZetkriegPopup::buildDiscordTab() {
 
     addToggleRow(menu, L.enable, store->discordEnabled(), menu_selector(ZetkriegPopup::onToggleDiscord), "Enable Discord integration", "");
     addToggleRow(menu, L.autoRecap, store->discordAutoRecap(), menu_selector(ZetkriegPopup::onToggleAutoRecap), "Automatically send recap",
-                 "After a session is passed for the first time and when a run is completed.");
+                 "Send once when the progression tracker marks a run complete; session passes do not send.");
     addLabel("Webhook URL (stored locally, never written to logs)", L.webhookLabel, "chatFont.fnt", .6f, Align::Left)->setOpacity(210);
 
     m_webhookInput = TextInput::create(L.input.w, "https://discord.com/api/webhooks/...", "chatFont.fnt");
@@ -704,8 +704,8 @@ void ZetkriegPopup::buildProfileTab() {
         int const startPositions = std::max(0, static_cast<int>(p->startPositions.size()) - 2);
         addLabel(fmt::format("{} start positions  |  {} runs  |  {} completed", startPositions, meta.totalRuns, meta.completedRuns), L.info1,
                  "chatFont.fnt", .65f);
-        addLabel(fmt::format("Total attempts {}  |  Total playtime {}  |  Best from 0%: {}", totals.attempts,
-                             core::formatDuration(totals.timePlayed), core::formatPercent(p->bestFromZero)),
+        addLabel(fmt::format("Total attempts {}  |  Total playtime {}  |  Overall best run: {}", totals.attempts,
+                             core::formatDuration(totals.timePlayed), core::formatBestRun(p->bestRun)),
                  L.info2, "chatFont.fnt", .65f);
         addLabel(p->timeBased ? "Percentages: time based (levels saved in 2.2)" : "Percentages: position based (2.1 levels)", L.info3,
                  "chatFont.fnt", .6f)
