@@ -188,11 +188,7 @@
       "default": false
     }
   },
-  "dependencies": [
-    {
-      "id": "geode.node-ids",
-      "version": ">=v1.24.0",
-      "importance": "required"
-    }
-  ]
+  "dependencies": {
+    "geode.node-ids": ">=v1.24.0"
+  }
 }

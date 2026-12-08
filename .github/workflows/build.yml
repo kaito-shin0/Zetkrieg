@@ -1,46 +1,42 @@
 name: Build Zetkrieg
 
-# Android 64-bit (arm64-v8a) is the primary target:
-#   - "android64" is a required job: it builds, verifies (ELF64 AArch64 binary,
-#     mod id) and uploads its own artifact "zetkrieg-android64".
-#   - Windows / macOS / iOS / Android32 are built too. A failure there is
-#     reported (red job + red workflow) but never blocks the Android artifact.
-#   - "package" merges every platform that built into "zetkrieg-geode".
-#   - Version tags (v1.2.3) create a GitHub Release when every platform built.
-#
-# mod.json / CMakeLists.txt must be at the repository root.
+# Android64 is the required, primary deliverable. Desktop / iOS / Android32
+# builds remain secondary and are merged into a separate all-platform package.
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - "**"
     tags:
       - "v*"
   pull_request:
-    branches:
-      - main
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   core-tests:
-    name: Core + layout unit tests
+    name: Core, layout, and package-validation tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Progression / recap tests
         run: |
+          set -euo pipefail
           g++ -std=c++20 -Wall -Wextra -Wpedantic -Iinclude tests/core_tests.cpp -o core_tests
           ./core_tests
           ./core_tests --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['payload']['embeds'][0]['title']; print('Discord payload JSON OK')"
 
       - name: Popup layout tests (all screen aspect ratios)
         run: |
+          set -euo pipefail
           g++ -std=c++20 -Wall -Wextra -Wpedantic -Iinclude tests/layout_tests.cpp -o layout_tests
           ./layout_tests
+
+      - name: Geode package validator tests
+        run: python3 -m unittest discover -s tests -p 'test_verify_geode.py' -v
 
   android64:
     name: Android64 (arm64-v8a) - primary
@@ -53,10 +49,14 @@ jobs:
         id: build
         uses: geode-sdk/build-geode-mod@main
         with:
+          # Resolve the SDK from mod.json (currently Geode 6.1.0).
           sdk: given
           cli: latest
           build-config: Release
           target: Android64
+          android-min-sdk: 23
+          android-ndk-version: 29.0.14206865
+          # Keep an intermediate artifact for the optional multi-platform merge.
           combine: true
 
       - name: Verify the Android64 package
@@ -64,21 +64,36 @@ jobs:
         run: |
           set -euo pipefail
           OUT="${{ steps.build.outputs.build-output }}"
-          FILE="$(find "$OUT" -maxdepth 1 -name '*.geode' -type f | head -n 1)"
-          if [ -z "$FILE" ]; then
-            echo "::error::No .geode file was produced for Android64"
+          if [[ ! -d "$OUT" ]]; then
+            echo "::error::Build action did not produce an output directory: $OUT"
             exit 1
           fi
-          python3 ci/verify_geode.py "$FILE" --require android64
-          mkdir -p android64-package
-          cp "$FILE" android64-package/
 
-      - name: Upload Android64 .geode
+          mapfile -t GEODE_FILES < <(find "$OUT" -maxdepth 1 -type f -name '*.geode' -print)
+          if [[ ${#GEODE_FILES[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one Android64 .geode package in $OUT; found ${#GEODE_FILES[@]}"
+            printf '%s\n' "${GEODE_FILES[@]}"
+            exit 1
+          fi
+
+          FILE="${GEODE_FILES[0]}"
+          EXPECTED="kaito.zetkrieg.geode"
+          if [[ "$(basename "$FILE")" != "$EXPECTED" ]]; then
+            echo "::error::Unexpected package filename: $(basename "$FILE"); expected $EXPECTED"
+            exit 1
+          fi
+
+          python3 ci/verify_geode.py "$FILE" --require android64 --android64-only
+          mkdir -p android64-package
+          cp -- "$FILE" "android64-package/$EXPECTED"
+
+      - name: Upload verified Android64 .geode
         uses: actions/upload-artifact@v4
         with:
           name: zetkrieg-android64
-          path: android64-package/*.geode
+          path: android64-package/kaito.zetkrieg.geode
           if-no-files-found: error
+          retention-days: 30
 
   other-platforms:
     name: ${{ matrix.config.name }}
@@ -103,7 +118,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build the mod
+      - name: Build secondary platform
         uses: geode-sdk/build-geode-mod@main
         with:
           sdk: given
@@ -113,70 +128,88 @@ jobs:
           target: ${{ matrix.config.target }}
 
   package:
-    name: Package all platforms
+    name: Package all successfully built platforms
     needs: [android64, other-platforms]
-    # Runs even if a non-Android platform failed, but never without Android64.
+    # Preserve the Android artifact even if a secondary platform fails.
     if: ${{ always() && needs.android64.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Combine platform builds into one .geode
+      - name: Combine platform packages
         id: combine
         uses: geode-sdk/build-geode-mod/combine@main
+        with:
+          # Deflate is widely supported and lets the verifier CRC-check every
+          # file without requiring a Zstandard-enabled Python runtime.
+          zstd: false
+          optimize-pngs: true
 
       - name: Verify the combined package
         shell: bash
         run: |
           set -euo pipefail
           OUT="${{ steps.combine.outputs.build-output }}"
-          FILE="$(find "$OUT" -name '*.geode' -type f | head -n 1)"
-          if [ -z "$FILE" ]; then
-            echo "::error::No combined .geode file was produced"
+          if [[ ! -d "$OUT" ]]; then
+            echo "::error::Combine action did not produce an output directory: $OUT"
             exit 1
           fi
+
+          mapfile -t GEODE_FILES < <(find "$OUT" -maxdepth 1 -type f -name '*.geode' -print)
+          if [[ ${#GEODE_FILES[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one combined .geode package in $OUT; found ${#GEODE_FILES[@]}"
+            printf '%s\n' "${GEODE_FILES[@]}"
+            exit 1
+          fi
+
+          FILE="${GEODE_FILES[0]}"
           python3 ci/verify_geode.py "$FILE" --require android64
           mkdir -p package
-          cp "$FILE" package/
+          cp -- "$FILE" package/kaito.zetkrieg.geode
 
-      - name: Upload combined .geode
+      - name: Upload verified combined .geode
         uses: actions/upload-artifact@v4
         with:
           name: zetkrieg-geode
-          path: package/*.geode
+          path: package/kaito.zetkrieg.geode
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Report platforms that failed
+      - name: Report secondary platform failures
         if: ${{ needs.other-platforms.result != 'success' }}
         run: |
-          echo "::warning::Some non-Android platforms failed to build (see the red jobs). The combined package only contains the platforms that built; the Android64 artifact is complete."
-          echo "Some non-Android platforms failed to build; see the failed jobs." >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::One or more secondary platforms failed. The combined package contains only successful platform builds; the Android64 artifact is complete."
+          echo "One or more secondary platforms failed; see the failed jobs. Android64 passed package validation." >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: GitHub Release
-    # Only publish when every platform built successfully.
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     needs: [package, other-platforms]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download packaged .geode
+      - name: Download verified combined package
         uses: actions/download-artifact@v4
         with:
           name: zetkrieg-geode
           path: release
 
-      - name: Check that the tag matches mod.json
+      - name: Check release tag and validate every platform
+        shell: bash
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VERSION="$(python3 -c "import json; print(json.load(open('mod.json'))['version'])")"
+          VERSION="$(python3 -c "import json; print(json.load(open('mod.json', encoding='utf-8'))['version'])")"
           echo "tag=$TAG mod.json=$VERSION"
-          if [ "$TAG" != "$VERSION" ]; then
-            echo "::warning::Tag $TAG does not match mod.json version $VERSION"
+          if [[ "$TAG" != "$VERSION" ]]; then
+            echo "::error::Release tag $TAG does not match mod.json version $VERSION"
+            exit 1
           fi
-          python3 ci/verify_geode.py "$(find release -name '*.geode' | head -n 1)" --require android64 --require android32 --require win --require mac --require ios
+          python3 ci/verify_geode.py release/kaito.zetkrieg.geode \
+            --require android64 --require android32 --require win --require mac --require ios
 
       - name: Create release and attach the .geode file
         uses: softprops/action-gh-release@v2
@@ -184,5 +217,5 @@ jobs:
           name: Zetkrieg ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: release/**/*.geode
+          files: release/kaito.zetkrieg.geode
           fail_on_unmatched_files: true

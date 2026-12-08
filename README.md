@@ -115,24 +115,22 @@ pause menu and end screen.
 
 ## Installation
 
-1. Download `kaito.zetkrieg.geode` from the **Actions** artifacts or from **Releases**.
-2. Put it into `<Geometry Dash>/geode/mods/` (or open it with Geode: *Geode → Mods → Install from file*).
+1. Download the **`zetkrieg-android64`** artifact from Actions (or `kaito.zetkrieg.geode` from a Release) and, if downloaded as an artifact ZIP, extract that outer ZIP first.
+2. Put `kaito.zetkrieg.geode` into `<Geometry Dash>/geode/mods/` or choose it in *Geode → Mods → Install from file*.
 3. Start the game.
 
 ## Building with GitHub Actions (no local toolchain)
 
-1. Push this repository to GitHub (the files of this folder must be at the repository root).
-2. Open **Actions → Build Zetkrieg → Run workflow**.
-3. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
-4. Download the **zetkrieg-android64** artifact – it contains `kaito.zetkrieg.geode` for Android 64-bit.
-   The **zetkrieg-geode** artifact (job `package`) contains every platform that built.
-5. To publish a release: `git tag v1.0.1 && git push origin v1.0.1` → a GitHub Release with the `.geode` file is created
-   (only when every platform built).
+1. Open **Actions → Build Zetkrieg → Run workflow** (pushes and pull requests also run CI).
+2. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
+3. Download **`zetkrieg-android64`** for the Android-first package. The separate **`zetkrieg-geode`** artifact contains the platforms that built.
+4. A version tag matching `mod.json` (for example `v1.1.0`) creates a Release only after every platform job succeeds.
 
-The workflow uses the official `geode-sdk/build-geode-mod` action with the SDK version from `mod.json`.
-`ci/verify_geode.py` checks every package before upload: `mod.json` with the right id, the required binaries, and
-their format — the Android64 binary must be an **ELF64 AArch64 shared object** (arm64-v8a). Failed desktop builds
-turn the run red but never block the Android artifact.
+The workflow uses the official `geode-sdk/build-geode-mod` action, selects Geode SDK from `mod.json`, explicitly builds target `Android64` with the Android NDK's `arm64-v8a` ABI, and uploads the verified `.geode` file as `kaito.zetkrieg.geode`.
+
+The `dependencies` manifest field uses the Geode 6 object-map format. The old array form was still accepted by the CLI during packaging, but is not accepted by the Geode 6 runtime metadata parser; it could therefore produce a ZIP that looked like a package to build tooling but was rejected by Geode as invalid. `ci/verify_geode.py` now rejects that legacy form and validates the package root layout, manifest, referenced sprite resources, ZIP CRCs, and binary formats. Android64 artifacts must contain only the root-level `kaito.zetkrieg.android64.so`, verified as an **ELF64 little-endian AArch64 shared object** (arm64-v8a). The all-platform package uses standard DEFLATE compression so CI can CRC-check every entry.
+
+These checks verify compilation/package output, archive integrity, manifest compatibility, and the Android binary's ELF architecture. They are not a substitute for an on-device install/load test; no physical Android device or Geode Android runtime is available in this build environment, so device installation is not claimed as verified.
 
 ## Compile check without a device (what was done for v1.1.0)
 
