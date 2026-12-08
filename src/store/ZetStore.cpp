@@ -1,6 +1,8 @@
 #include "ZetStore.hpp"
 #include "../utils/LevelKey.hpp"
 
+#include <zetkrieg/core/Recap.hpp>
+
 #include <algorithm>
 #include <cmath>
 
