@@ -20,7 +20,7 @@ jobs:
     name: Core, layout, and package-validation tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Progression / recap tests
         run: |
@@ -43,7 +43,7 @@ jobs:
     needs: core-tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build the mod for Android64
         id: build
@@ -88,7 +88,7 @@ jobs:
           cp -- "$FILE" "android64-package/$EXPECTED"
 
       - name: Upload verified Android64 .geode
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zetkrieg-android64
           path: android64-package/kaito.zetkrieg.geode
@@ -116,7 +116,7 @@ jobs:
             target: Android32
     runs-on: ${{ matrix.config.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build secondary platform
         uses: geode-sdk/build-geode-mod@main
@@ -134,7 +134,7 @@ jobs:
     if: ${{ always() && needs.android64.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Combine platform packages
         id: combine
@@ -168,7 +168,7 @@ jobs:
           cp -- "$FILE" package/kaito.zetkrieg.geode
 
       - name: Upload verified combined .geode
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: zetkrieg-geode
           path: package/kaito.zetkrieg.geode
@@ -189,10 +189,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download verified combined package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: zetkrieg-geode
           path: release
