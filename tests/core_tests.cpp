@@ -1,0 +1,343 @@
+// Zetkrieg core tests - compiled with a plain C++20 compiler, no Geode needed.
+//   g++ -std=c++20 -Wall -Wextra -Iinclude tests/core_tests.cpp -o core_tests && ./core_tests
+//
+// Pass "--json" to print the generated runs + a sample Discord payload as JSON
+// (used by CI and by the website simulator cross-check).
+
+#include <zetkrieg/core/Progression.hpp>
+#include <zetkrieg/core/Recap.hpp>
+
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+using namespace zetkrieg::core;
+
+static int g_failed = 0;
+static int g_passed = 0;
+
+#define CHECK(cond)                                                                           \
+    do {                                                                                      \
+        if (cond) {                                                                           \
+            g_passed++;                                                                       \
+        } else {                                                                              \
+            g_failed++;                                                                       \
+            std::fprintf(stderr, "CHECK FAILED %s:%d: %s\n", __FILE__, __LINE__, #cond);      \
+        }                                                                                     \
+    } while (0)
+
+static int g_idCounter = 0;
+static std::string nextId() { return "id-" + std::to_string(++g_idCounter); }
+
+static std::string rangesOf(Run const& r) {
+    std::ostringstream o;
+    for (std::size_t i = 0; i < r.sessions.size(); ++i) {
+        if (i) o << ",";
+        o << formatPercent(r.sessions[i].from) << "-" << formatPercent(r.sessions[i].to);
+    }
+    return o.str();
+}
+
+static void testGeneration() {
+    auto runs = generateRuns({25.f, 50.f, 75.f}, nextId);
+    CHECK(runs.size() == 4);
+    CHECK(rangesOf(runs[0]) == "0%-25%,25%-50%,50%-75%,75%-100%");
+    CHECK(rangesOf(runs[1]) == "0%-50%,25%-75%,50%-100%");
+    CHECK(rangesOf(runs[2]) == "0%-75%,25%-100%");
+    CHECK(rangesOf(runs[3]) == "0%-100%");
+    CHECK(runs[0].number == 1 && runs[3].number == 4);
+
+    // Unsorted input with duplicates and explicit 0/100 handled.
+    auto runs2 = generateRuns({100.f, 40.f, 0.f, 40.f, 70.f}, nextId);
+    CHECK(runs2.size() == 3);
+    CHECK(rangesOf(runs2[0]) == "0%-40%,40%-70%,70%-100%");
+
+    // Level without start positions: a single run with one session.
+    auto runs3 = generateRuns({}, nextId);
+    CHECK(runs3.size() == 1);
+    CHECK(rangesOf(runs3[0]) == "0%-100%");
+
+    // Out-of-range / NaN values are dropped or clamped.
+    auto runs4 = generateRuns({-5.f, 50.f, 120.f, NAN}, nextId);
+    CHECK(runs4.size() == 2);
+    CHECK(rangesOf(runs4[0]) == "0%-50%,50%-100%");
+    CHECK(rangesOf(runs4[1]) == "0%-100%");
+
+    // Many start positions: run k has n-k sessions.
+    std::vector<float> many;
+    for (int i = 1; i < 16; ++i) many.push_back(i * 100.f / 16.f);
+    auto runs5 = generateRuns(many, nextId);
+    CHECK(runs5.size() == 16);
+    for (std::size_t k = 0; k < runs5.size(); ++k) CHECK(runs5[k].sessions.size() == 16 - k);
+}
+
+// Helper replicating README examples: set up one run with given ranges/checked flags.
+static std::vector<Run> singleRun(std::vector<std::tuple<float, float, bool>> const& defs) {
+    Run r;
+    r.id = nextId();
+    r.number = 1;
+    for (auto const& [from, to, checked] : defs) {
+        Session s;
+        s.id = nextId();
+        s.from = from;
+        s.to = to;
+        s.checked = checked;
+        r.sessions.push_back(s);
+    }
+    return {r};
+}
+
+static void testAssignmentExamples() {
+    // 20->40 | 10->30, 20->30, 30->40 unchecked -> 20->30 stats + PASS
+    {
+        auto runs = singleRun({{10, 30, false}, {20, 30, false}, {30, 40, false}});
+        auto res = assignAttempt(runs, 20.f, 40.f, 5.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::SessionPassed);
+        CHECK(res.sessionIndex == 1);
+        CHECK(runs[0].sessions[1].checked);
+        CHECK(runs[0].sessions[1].attempts == 1);
+        CHECK(!runs[0].sessions[2].checked);
+    }
+    // 25->28 | 10->30, 20->35, 25->40 unchecked -> 25->40 stats (best coverage? no: coverage rule)
+    {
+        auto runs = singleRun({{10, 30, false}, {20, 35, false}, {25, 40, false}});
+        auto res = assignAttempt(runs, 25.f, 28.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::Counted);
+        CHECK(res.sessionIndex == 2);
+        CHECK(runs[0].sessions[2].attempts == 1);
+    }
+    // 40->60 | 30->50, 50->70 unchecked: equal coverage (50%) and equal start
+    // distance. Blitzkrieg's README says 30->50, but its actual RunWindow code
+    // breaks the tie with "larger from wins" and selects 50->70. Zetkrieg follows
+    // the real code behaviour.
+    {
+        auto runs = singleRun({{30, 50, false}, {50, 70, false}});
+        auto res = assignAttempt(runs, 40.f, 60.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::Counted);
+        CHECK(res.sessionIndex == 1);
+    }
+    // 65->100 | 50->70 checked, 70->85 unchecked, 85->100 unchecked -> 70->85 stats + PASS
+    {
+        auto runs = singleRun({{50, 70, true}, {70, 85, false}, {85, 100, false}});
+        auto res = assignAttempt(runs, 65.f, 100.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::SessionPassed);
+        CHECK(res.sessionIndex == 1);
+        CHECK(!runs[0].sessions[2].checked);
+    }
+    // 0->100 | 0->20 c, 20->40 c, 40->60 u, 60->80 u, 80->100 u -> 40->60 stats + PASS
+    {
+        auto runs = singleRun({{0, 20, true}, {20, 40, true}, {40, 60, false}, {60, 80, false}, {80, 100, false}});
+        auto res = assignAttempt(runs, 0.f, 100.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::SessionPassed);
+        CHECK(res.sessionIndex == 2);
+    }
+    // All touched sessions already checked -> counts another pass on the checked pool.
+    {
+        auto runs = singleRun({{0, 50, true}, {50, 100, false}});
+        auto res = assignAttempt(runs, 0.f, 30.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::Counted);
+        CHECK(res.sessionIndex == 0);
+        CHECK(runs[0].sessions[0].completionCounter == 0);
+        auto res2 = assignAttempt(runs, 0.f, 50.f, 1.f, 1001);
+        CHECK(res2.outcome == AttemptOutcome::SessionPassed);
+        CHECK(!res2.firstPass);
+        CHECK(runs[0].sessions[0].completionCounter == 1);
+    }
+    // Attempt that touches nothing in the open run is dropped.
+    {
+        auto runs = singleRun({{0, 20, false}, {20, 40, true}});
+        auto res = assignAttempt(runs, 60.f, 90.f, 1.f, 1000);
+        CHECK(res.outcome == AttemptOutcome::Dropped);
+    }
+}
+
+static void testRunCompletionAndCursor() {
+    auto runs = generateRuns({25.f, 50.f, 75.f}, nextId);
+    Cursor c = defaultCursor(runs, Direction::Forward);
+    CHECK(c.runIndex == 0 && c.sessionIndex == 0);
+    Cursor cr = defaultCursor(runs, Direction::Reverse);
+    CHECK(cr.runIndex == 0 && cr.sessionIndex == 3);
+
+    // Pass every session of run 1 in forward order, using automatic progression.
+    std::time_t now = 2000;
+    int passes = 0;
+    while (true) {
+        Session const& s = runs[0].sessions[c.sessionIndex];
+        auto res = assignAttempt(runs, s.from, s.to, 10.f, now++);
+        CHECK(res.outcome == AttemptOutcome::SessionPassed || res.outcome == AttemptOutcome::RunCompleted);
+        passes++;
+        Cursor next = advanceAfterPass(runs, c, Direction::Forward);
+        if (res.outcome == AttemptOutcome::RunCompleted) {
+            CHECK(next.runIndex == 1 && next.sessionIndex == 0);
+            c = next;
+            break;
+        }
+        CHECK(next.runIndex == 0 && next.sessionIndex == c.sessionIndex + 1);
+        c = next;
+        if (passes > 10) { CHECK(false); break; }
+    }
+    CHECK(passes == 4);
+    CHECK(runs[0].checked);
+    auto meta = computeMeta(runs);
+    CHECK(meta.completedRuns == 1 && meta.currentRunNumber == 2 && meta.currentRunSessions == 3);
+
+    // Reverse navigation on run 2: entry is the last session, stepping goes backwards.
+    Cursor r2 = defaultCursor(runs, Direction::Reverse);
+    CHECK(r2.runIndex == 1 && r2.sessionIndex == 2);
+    auto step = stepCursor(runs, r2, Direction::Reverse);
+    CHECK(step && step->sessionIndex == 1);
+    auto step2 = stepCursor(runs, *step, Direction::Reverse);
+    CHECK(step2 && step2->sessionIndex == 0);
+    CHECK(!stepCursor(runs, *step2, Direction::Reverse)); // first session: no wrap
+    CHECK(!stepCursor(runs, r2, Direction::Forward));     // last session: no wrap
+
+    // Wrap inside the run when the direction's tail is already done:
+    // pass session index 1 and 2 of run 2 while the cursor is at 1 (forward).
+    assignAttempt(runs, runs[1].sessions[2].from, runs[1].sessions[2].to, 1.f, now++);
+    Cursor mid{1, 1};
+    assignAttempt(runs, runs[1].sessions[1].from, runs[1].sessions[1].to, 1.f, now++);
+    Cursor wrapped = advanceAfterPass(runs, mid, Direction::Forward);
+    CHECK(wrapped.runIndex == 1 && wrapped.sessionIndex == 0);
+
+    // Sanitize an invalid cursor and a cursor pointing at a closed run.
+    Cursor bad{7, 9};
+    Cursor fixed = sanitizeCursor(runs, bad, Direction::Forward);
+    CHECK(fixed.runIndex == 1 && fixed.sessionIndex == 0);
+    Cursor closed{0, 2};
+    Cursor fixed2 = sanitizeCursor(runs, closed, Direction::Forward);
+    CHECK(fixed2.runIndex == 1);
+
+    // Disabling the only open session closes run 2 -> cursor moves to run 3.
+    runs[1].sessions[0].consider = false;
+    CHECK(isRunDeepChecked(runs[1]));
+    Cursor s2 = sanitizeCursor(runs, Cursor{1, 0}, Direction::Forward);
+    CHECK(s2.runIndex == 2 && s2.sessionIndex == 0);
+    runs[1].sessions[0].consider = true;
+    // A disabled session in the middle is skipped by manual stepping.
+    auto runsD = generateRuns({25.f, 50.f, 75.f}, nextId);
+    runsD[0].sessions[1].consider = false;
+    auto st = stepCursor(runsD, Cursor{0, 0}, Direction::Forward);
+    CHECK(st && st->sessionIndex == 2);
+
+    // Restart run clears everything.
+    restartRun(runs[0]);
+    CHECK(!runs[0].checked);
+    for (auto const& s : runs[0].sessions) CHECK(!s.checked && s.attempts == 0);
+    CHECK(firstOpenRunIndex(runs) == 0);
+
+    // Everything completed: cursor parks on the last run, meta says allCompleted.
+    auto tiny = generateRuns({}, nextId);
+    auto res = assignAttempt(tiny, 0.f, 100.f, 30.f, 5000);
+    CHECK(res.outcome == AttemptOutcome::RunCompleted);
+    auto m2 = computeMeta(tiny);
+    CHECK(m2.allCompleted && m2.completedRuns == 1);
+    Cursor done = defaultCursor(tiny, Direction::Forward);
+    CHECK(done.runIndex == 0 && done.sessionIndex == 0);
+    auto res2 = assignAttempt(tiny, 0.f, 100.f, 30.f, 5001);
+    CHECK(res2.outcome == AttemptOutcome::Dropped);
+}
+
+static void testStatsAndFormatting() {
+    auto runs = generateRuns({40.f, 75.f}, nextId);
+    assignAttempt(runs, 0.f, 20.f, 12.f, 100);
+    assignAttempt(runs, 0.f, 35.f, 20.f, 160);
+    assignAttempt(runs, 0.f, 40.f, 25.f, 200); // pass session 1
+    assignAttempt(runs, 40.f, 72.2f, 20.f, 300);
+    auto const& s1 = runs[0].sessions[0];
+    auto const& s2 = runs[0].sessions[1];
+    CHECK(s1.checked && s1.attempts == 3 && s1.attemptsToComplete == 3);
+    CHECK(s1.startedAt == 100 && s1.completedAt == 200);
+    CHECK(nearlyEqual(sessionBestPercent(s1), 100.f));
+    CHECK(nearlyEqual(sessionBestPercent(s2), 92.f, 0.5f));
+    auto t = runTotals(runs[0]);
+    CHECK(t.attempts == 4 && nearlyEqual(static_cast<float>(t.timePlayed), 77.f));
+    CHECK(formatDuration(1543) == "25m 43s");
+    CHECK(formatDuration(3723) == "1h 02m 03s");
+    CHECK(formatDuration(0) == "0s");
+    CHECK(formatPercent(40.f) == "40%");
+    CHECK(formatPercent(40.5f) == "40.50%");
+
+    auto recap = buildRecap("Example Level", runs, Cursor{0, 1}, 87.f, "manual", 400);
+    CHECK(recap.runNumber == 1 && recap.totalRuns == 3);
+    CHECK(recap.completedSessions == 1 && recap.totalSessions == 3);
+    CHECK(recap.totalAttempts == 4);
+    CHECK(recap.currentSessionNumber == 2);
+    CHECK(recap.sessionStart == 300 && recap.sessionEnd == 0);
+    CHECK(nearlyEqual(static_cast<float>(recap.sessionDuration), 100.f));
+    auto text = buildRecapPlainText(recap);
+    CHECK(text.find("Session 1: 0% \xE2\x86\x92 40% | Best: 100%") != std::string::npos);
+    CHECK(text.find("Session 2: 40% \xE2\x86\x92 75% | Best: 92%") != std::string::npos);
+
+    CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c\\nd");
+    CHECK(formatTimestampUtc(0).empty());
+    CHECK(formatTimestampUtc(1700000000) == "2023-11-14T22:13:20Z");
+
+    CHECK(isValidDiscordWebhookUrl("https://discord.com/api/webhooks/123456789/abcDEF_-123"));
+    CHECK(isValidDiscordWebhookUrl("https://ptb.discord.com/api/webhooks/1/t"));
+    CHECK(!isValidDiscordWebhookUrl("http://discord.com/api/webhooks/123/abc"));
+    CHECK(!isValidDiscordWebhookUrl("https://example.com/api/webhooks/123/abc"));
+    CHECK(!isValidDiscordWebhookUrl("https://discord.com/api/webhooks/abc/def"));
+    CHECK(!isValidDiscordWebhookUrl("https://discord.com/api/webhooks/123/"));
+    CHECK(!isValidDiscordWebhookUrl(""));
+    CHECK(maskWebhookUrl("https://discord.com/api/webhooks/123/secret") == "https://discord.com/api/webhooks/***");
+}
+
+static void testBestRun() {
+    BestRun best;
+    CHECK(!best.valid());
+    CHECK(updateBestRun(best, 0.f, 43.9f));
+    CHECK(nearlyEqual(best.from, 0.f) && nearlyEqual(best.to, 43.9f));
+    // worse end never overwrites
+    CHECK(!updateBestRun(best, 0.f, 30.f));
+    CHECK(nearlyEqual(best.to, 43.9f));
+    // higher end wins even with a shorter range
+    CHECK(updateBestRun(best, 82.87f, 100.f));
+    CHECK(nearlyEqual(best.from, 82.87f) && nearlyEqual(best.to, 100.f));
+    // same end, longer range wins
+    CHECK(updateBestRun(best, 60.f, 100.f));
+    CHECK(nearlyEqual(best.from, 60.f));
+    // same end, shorter range loses
+    CHECK(!updateBestRun(best, 70.f, 100.f));
+    CHECK(nearlyEqual(best.from, 60.f));
+    // degenerate / invalid attempts are ignored
+    CHECK(!updateBestRun(best, 50.f, 50.f));
+    CHECK(!updateBestRun(best, NAN, 100.f));
+    CHECK(formatPercent2(82.87f) == "82.87%");
+    CHECK(formatPercent2(100.f) == "100.00%");
+}
+
+static std::string runsToJson(std::vector<Run> const& runs) {
+    std::ostringstream o;
+    o << "[";
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        if (i) o << ",";
+        o << "{\"number\":" << runs[i].number << ",\"sessions\":[";
+        for (std::size_t j = 0; j < runs[i].sessions.size(); ++j) {
+            if (j) o << ",";
+            o << "{\"from\":" << runs[i].sessions[j].from << ",\"to\":" << runs[i].sessions[j].to << "}";
+        }
+        o << "]}";
+    }
+    o << "]";
+    return o.str();
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--json") {
+        auto runs = generateRuns({25.f, 50.f, 75.f}, nextId);
+        assignAttempt(runs, 0.f, 25.f, 10.f, 1700000000);
+        assignAttempt(runs, 25.f, 45.f, 10.f, 1700000100);
+        auto recap = buildRecap("Example \"Level\" \\ test", runs, Cursor{0, 1}, 45.f, "session", 1700000200);
+        std::cout << "{\"runs\":" << runsToJson(runs) << ",\"payload\":" << buildDiscordPayloadJson(recap) << "}" << std::endl;
+        return 0;
+    }
+    testGeneration();
+    testAssignmentExamples();
+    testRunCompletionAndCursor();
+    testStatsAndFormatting();
+    testBestRun();
+    std::printf("zetkrieg core tests: %d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

@@ -1,0 +1,197 @@
+# Zetkrieg
+
+**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.0
+
+**Zetkrieg** is a Geometry Dash [Geode](https://geode-sdk.org) mod that recreates the
+[Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg) practice-tracker workflow and adds:
+
+1. **Advanced run & session management** – explicit current run / session cursor, restart run / restart session.
+2. **Automatic session jumping** – the start position follows the current session (forward or reverse order).
+3. **Discord session recaps** – webhook embeds with real gameplay statistics.
+4. **GitHub Actions compilation** – a downloadable `.geode` file without a local toolchain.
+
+Targets **Geode 6.1.0 / Geometry Dash 2.2091**. **Android 64-bit (arm64-v8a) is the primary platform**;
+Windows, macOS, iOS and Android 32-bit are built as well.
+
+## v1.1.0 (new features + fixes)
+
+| Feature | Where | Notes |
+| --- | --- | --- |
+| Session markers on the progress bar | `src/ui/ProgressMarkers.hpp`, `HudLayout.hpp::buildMarkers` | Children of `PlayLayer::m_progressBar`; one marker per session end of the current run, current session banded; close ends merged; color setting `indicator-color` |
+| Movable pause-menu button | `src/ui/DragLogoMenu.*` | 6 pt drag threshold, clamped to the screen, saved as window fractions (`logo-position`), hide via `show-pause-button`, reset in the Display tab |
+| In-game session info | `src/ui/SessionHud.*`, `HudLayout.hpp::placeHud` | RUN / SESSION / range / BEST RUN; 6 positions (`hud-position`), color (`hud-color`), size (`hud-scale`); event driven |
+| Best run | `Progression.hpp::BestRun` | Higher end wins, equal end → longer range, never overwritten by a worse attempt; stored per profile |
+| Display tab | `src/ui/ZetkriegPopup.cpp` | Toggles, position cycler, color pickers (`geode::ColorPickPopup`), All Settings |
+
+Fixes: the Sessions list was positioned by its center (Geode 6 `ScrollLayer` anchor) and spilled outside the popup;
+the pause button fell back to a fixed spot because Node IDs was not installed (`geode.node-ids` is now a dependency).
+
+## v1.0.1 fixes (Android / mobile)
+
+| Bug | Root cause | Fix |
+| --- | --- | --- |
+| Level music stopped after Jump Now, finishing a session, switching sessions, Auto Jump | Zetkrieg switched start positions with `setActiveStartPosObject` + plain `resetLevel()`. GD's own switch (`PlayLayer::switchToStartPosObject`, decompiled in geode-sdk/bindings) also calls `resetLevelFromStart()`, `updateVisibility(0)`, `updateCamera(0)`, `updateTestModeLabel()` and **`startMusic()`** | All switches go through one `switchStartPos()` that performs exactly GD's sequence; Jump Now resumes through the vanilla pause menu first |
+| Orbs frozen / not animating | Orbs use `GameObject::m_usesAudioScale` and pulse with the music metering (`FMODAudioEngine::m_pulse1..3`); no music meant no pulse. The level state was also not rebuilt from the start | Fixed by the switch above (music + `resetLevelFromStart` + visibility refresh); no forced animations |
+| Pause button too big, misaligned, overlapping | Fixed 0.8 item scale on a Medium circle sprite inside Node IDs' 40 pt wide column layout; fixed `m_baseScale` undid the layout scale after presses | Round sprite sized like the neighbouring buttons (median), item scale 1, `m_baseScale` synced after `updateLayout()` |
+| Popup: title behind tabs, tabs touching, overlapping/oversized buttons | Hard-coded positions for a 420x250 desktop layout, `ButtonSprite` sizes that grow with the label | Responsive layout computed in `include/zetkrieg/ui/PopupLayout.hpp`, unit-tested for 11 aspect ratios (no overlaps, >= 28 pt touch targets, close button on screen) |
+| Missing arrows in labels | GD bitmap fonts contain no unicode arrows | ASCII labels in game, arrows only in Discord embeds |
+| Possible crash on tab switch / select | UI rebuilt inside the tapped item's `activate()` (use-after-free, Android Scudo) | Sender kept alive until the end of the frame |
+| Storage write on every death | `Mod::saveData()` after every attempt | Per-profile save keys, writes on pause / level exit / app background / at most once a minute |
+
+---
+
+## How it works (Blitzkrieg method)
+
+Zetkrieg uses the Blitzkrieg terminology mapped as follows:
+
+| Zetkrieg | Blitzkrieg | Meaning |
+| --- | --- | --- |
+| Run | Stage | one "level" of the training ladder |
+| Session | Range | a `from% → to%` segment between two start positions |
+| Attempt | Run | one gameplay attempt |
+
+With sorted start positions `S = [0, s1, s2, …, 100]`, **Run k contains every window of k consecutive
+segments** (sliding, overlapping windows – exactly what Blitzkrieg's `generateStages` does):
+
+```
+Start positions: 25%, 50%, 75%
+Run 1: 0→25, 25→50, 50→75, 75→100
+Run 2: 0→50, 25→75, 50→100
+Run 3: 0→75, 25→100
+Run 4: 0→100
+```
+
+Every attempt is assigned to **exactly one session of the first open run** using Blitzkrieg's rules
+(touched sessions → passable sessions preferred (nearest start, smaller `from`, smaller session) → otherwise
+best proportional coverage). A session becomes *passed* when an attempt covers it completely; a run is
+completed when every enabled session is passed.
+
+## Quick start
+
+1. Open a level that has start positions (12–18 is a good amount) and pause it.
+2. Press the **Zetkrieg** button in the pause menu → **Profile** tab → **Create Profile**.
+   The runs are generated from the detected start positions.
+3. Play. The **Run** tab shows the current run / session, attempts, playtime and best progress.
+4. Optional: enable **Auto Jump** so the start position always matches the current session.
+5. Optional: configure a **Discord webhook** to receive recaps.
+
+The pause menu and the level info page replace the practice bar with the Zetkrieg progression bar
+(`Run X/Y Sessions A/B`), like Blitzkrieg.
+
+## Features in detail
+
+### Run & session management (Run / Sessions tabs)
+* Current run number, current session number, total sessions, session start → end, best progress.
+* Attempts and playtime per session, per run and for the whole profile; best attempt from 0%.
+* **Prev / Next** session (relative to the navigation order), **Select** any session, enable / disable sessions.
+* **Restart Session** and **Restart Run** (confirmation required).
+* Everything is persisted immediately in the mod's save data.
+
+### Auto Jump (Auto Jump tab / mod settings)
+* **Enable Auto Jump** – switch to the start position of the current session.
+* **Navigation Direction** – *Forward* (oldest → newest) or *Reverse* (newest → oldest).
+* **Automatic Progression** – after the current session is passed, move to the next one in that order
+  (wraps inside the run, then moves on to the next run).
+* Switches are **queued and applied on the next reset** – a running attempt is never interrupted.
+  "Jump Now" uses the game's own *restart from start* path of the pause menu.
+* Duplicate transitions are prevented (a request is dropped when the start position already matches),
+  there is no wrap-around at the first/last session for manual navigation, disabled sessions are skipped,
+  and missing / moved start positions produce a warning instead of a wrong jump.
+
+### Discord recaps (Discord tab / mod settings)
+* **Enable Discord Integration**, **Webhook URL**, **Automatically Send Recap**, **Send Recap Now**, **Test Webhook**.
+* Automatic recaps are sent when a session is passed for the first time and when a run is completed;
+  each event is sent once (duplicate protection key stored in the profile).
+* The embed contains: level name, run number, completed sessions, total attempts, total playtime,
+  best progress per session, overall best run, session start / end time and duration.
+* Requests are asynchronous (`geode::async::TaskHolder` + `web::WebRequest`), invalid URLs are rejected
+  before sending, network / HTTP errors are reported in-game, the URL is never logged.
+
+### Blitzkrieg behaviour kept
+Attempt tracking on `resetLevel` / `destroyPlayer` / `levelComplete`, one-attempt-one-session assignment,
+session / run "checked" state, consider (enable/disable) flags, practice-mode ignore setting, noclip
+detection (attempts where the player did not actually die are ignored), progression bar, popup from
+pause menu and end screen.
+
+## Installation
+
+1. Download `kaito.zetkrieg.geode` from the **Actions** artifacts or from **Releases**.
+2. Put it into `<Geometry Dash>/geode/mods/` (or open it with Geode: *Geode → Mods → Install from file*).
+3. Start the game.
+
+## Building with GitHub Actions (no local toolchain)
+
+1. Push this repository to GitHub (the files of this folder must be at the repository root).
+2. Open **Actions → Build Zetkrieg → Run workflow**.
+3. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
+4. Download the **zetkrieg-android64** artifact – it contains `kaito.zetkrieg.geode` for Android 64-bit.
+   The **zetkrieg-geode** artifact (job `package`) contains every platform that built.
+5. To publish a release: `git tag v1.0.1 && git push origin v1.0.1` → a GitHub Release with the `.geode` file is created
+   (only when every platform built).
+
+The workflow uses the official `geode-sdk/build-geode-mod` action with the SDK version from `mod.json`.
+`ci/verify_geode.py` checks every package before upload: `mod.json` with the right id, the required binaries, and
+their format — the Android64 binary must be an **ELF64 AArch64 shared object** (arm64-v8a). Failed desktop builds
+turn the run red but never block the Android artifact.
+
+## Compile check without a device (what was done for v1.1.0)
+
+The Geode-dependent sources were semantically checked against the real Geode 6.1.0 SDK in the Android64
+configuration (bindings generated with Geode's own codegen for GD 2.2091, clang 18, `-std=c++23 -fsyntax-only`).
+All eight translation units pass; the only compile error found and fixed was a generic lambda passed to
+`listenForSettingChanges` in `src/main.cpp` (Geode derives the callback type from `operator()`, which a
+generic lambda does not have).
+
+## Building locally
+
+```bash
+# Geode CLI + SDK: https://docs.geode-sdk.org/getting-started/
+geode sdk install && geode sdk install-binaries
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+# -> build/kaito.zetkrieg.geode
+
+# Core unit tests (no Geode required)
+g++ -std=c++20 -Wall -Wextra -Iinclude tests/core_tests.cpp -o core_tests && ./core_tests
+g++ -std=c++20 -Wall -Wextra -Iinclude tests/layout_tests.cpp -o layout_tests && ./layout_tests
+```
+
+## Project structure
+
+```
+mod.json                      Geode manifest + settings
+CMakeLists.txt
+include/zetkrieg/core/        Progression.hpp (runs/sessions/assignment/navigation), Recap.hpp (Discord model)
+src/main.cpp
+src/store/ZetStore.*          profiles, cursor, persistence, settings access
+src/hooks/PlayLayerHook.cpp   attempt tracking, Auto Jump
+src/hooks/LayerHooks.cpp      pause menu / end screen buttons, progression bars
+src/net/DiscordRecap.*        webhook sending
+src/ui/ZetkriegPopup.*        main popup (Run / Sessions / Auto Jump / Discord / Profile)
+src/ui/ProgressionBar.hpp
+src/utils/                    LevelKey.hpp, StartPositions.hpp
+tests/core_tests.cpp          115 checks for the core
+resources/zk-logo.png         button sprite
+.github/workflows/build.yml   CI / release
+```
+
+## Known limitations
+
+* Local (editor) levels are keyed by level name because they have no level ID.
+* One profile per level (Blitzkrieg's multi-level profile linking, backups, goals, graphs, news and the
+  curated start-position browser are not part of Zetkrieg).
+* Speedhack detection is not implemented (noclip detection is).
+* Percentages follow the game: time based for levels saved in 2.2 (`m_timestamp > 0`), position based otherwise.
+  Mods that change `getCurrentPercent` (e.g. 2.1 percentage toggles) should be enabled before creating the profile.
+* The pause-menu / level-info bar replacement needs the Node IDs mod for the node IDs (it ships with Geode);
+  without it the Zetkrieg button is added in a fallback menu and the bars are left untouched.
+* The Geode-dependent sources are compiled by the GitHub Actions workflow; the core and the popup layout are compiled and tested locally.
+* Jump Now / Auto Jump restart the music at the new start position (exactly like GD's own start position switch) — the
+  song restarts from the start position's time instead of continuing, which is the vanilla behaviour.
+
+## Credits & license
+
+* The Blitzkrieg training method was created by [Rudder](https://www.youtube.com/@TheRealRudder).
+* The workflow and progression algorithm follow [Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg)
+  by Zhulynskyi Danylo (MIT License). Zetkrieg is an independent re-implementation, no files were copied.
+* Zetkrieg by **KaitoShin0** is released under the MIT License (see `LICENSE`).

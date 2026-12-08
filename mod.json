@@ -1,0 +1,198 @@
+{
+  "geode": "6.1.0",
+  "gd": {
+    "win": "2.2091",
+    "android": "2.2091",
+    "mac": "2.2091",
+    "ios": "2.2091"
+  },
+  "id": "kaito.zetkrieg",
+  "name": "Zetkrieg",
+  "version": "v1.1.0",
+  "developer": "KaitoShin0",
+  "description": "Blitzkrieg-style run & session tracker with Auto Jump and Discord recaps",
+  "tags": [
+    "gameplay",
+    "interface",
+    "utility",
+    "enhancement",
+    "offline"
+  ],
+  "resources": {
+    "sprites": [
+      "resources/zk-logo.png",
+      "resources/zk-logo-circle.png"
+    ]
+  },
+  "settings": {
+    "gameplay-title": {
+      "type": "title",
+      "name": "Gameplay"
+    },
+    "ignore-practice-mode": {
+      "type": "bool",
+      "name": "Ignore Practice Mode",
+      "description": "Do not track attempts or update progression while playing in Practice Mode.",
+      "default": false
+    },
+    "show-notifications": {
+      "type": "bool",
+      "name": "Show run notifications",
+      "description": "Show a small notification when a session is passed or a run is completed.",
+      "default": true
+    },
+    "auto-jump-title": {
+      "type": "title",
+      "name": "Auto Jump"
+    },
+    "auto-jump": {
+      "type": "bool",
+      "name": "Enable Auto Jump",
+      "description": "Automatically select the start position that matches the current session. The start position is only switched between attempts, never during one.",
+      "default": false
+    },
+    "navigation-direction": {
+      "type": "string",
+      "name": "Navigation Direction",
+      "description": "Forward: sessions are played from the oldest (first) to the newest (last). Reverse: from the newest (last) to the oldest (first).",
+      "default": "Forward",
+      "one-of": [
+        "Forward",
+        "Reverse"
+      ],
+      "enable-if": "auto-jump"
+    },
+    "auto-progression": {
+      "type": "bool",
+      "name": "Automatic Progression",
+      "description": "After the current session is passed, automatically move to the next session in the navigation order.",
+      "default": true,
+      "enable-if": "auto-jump"
+    },
+    "discord-title": {
+      "type": "title",
+      "name": "Discord"
+    },
+    "discord-enabled": {
+      "type": "bool",
+      "name": "Enable Discord Integration",
+      "description": "Send run recaps to a Discord channel through a webhook.",
+      "default": false
+    },
+    "discord-webhook": {
+      "type": "string",
+      "name": "Discord Webhook URL",
+      "description": "Webhook URL of the channel that should receive recaps (https://discord.com/api/webhooks/...). The URL is stored locally in this mod's settings and is never written to logs.",
+      "default": "",
+      "enable-if": "discord-enabled"
+    },
+    "discord-auto-recap": {
+      "type": "bool",
+      "name": "Automatically Send Recap",
+      "description": "Send a recap when a session is passed for the first time and when a run is completed.",
+      "default": true,
+      "enable-if": "discord-enabled"
+    },
+    "display-title": {
+      "type": "title",
+      "name": "In-game display"
+    },
+    "show-hud": {
+      "type": "bool",
+      "name": "Session info during gameplay",
+      "description": "Show RUN, SESSION, the session range and your best run on screen while playing.",
+      "default": true
+    },
+    "hud-position": {
+      "type": "string",
+      "name": "Session info position",
+      "description": "Where the session info is shown. Changes apply immediately.",
+      "default": "Top Left",
+      "one-of": [
+        "Top Left",
+        "Bottom Left",
+        "Top Right",
+        "Bottom Right",
+        "Top Center",
+        "Bottom Center"
+      ],
+      "enable-if": "show-hud"
+    },
+    "hud-color": {
+      "type": "color",
+      "name": "Session info color",
+      "default": "#ffd700",
+      "enable-if": "show-hud"
+    },
+    "hud-scale": {
+      "type": "float",
+      "name": "Session info size",
+      "default": 0.45,
+      "min": 0.3,
+      "max": 0.8,
+      "control": {
+        "slider": true,
+        "slider-step": 0.05,
+        "arrow-step": 0.05
+      },
+      "enable-if": "show-hud"
+    },
+    "show-indicators": {
+      "type": "bool",
+      "name": "Session markers on the progress bar",
+      "description": "Mark the end of every session of the current run on the level progress bar and highlight the current session.",
+      "default": true
+    },
+    "indicator-color": {
+      "type": "color",
+      "name": "Session marker color",
+      "default": "#ffd700",
+      "enable-if": "show-indicators"
+    },
+    "show-pause-button": {
+      "type": "bool",
+      "name": "Zetkrieg button in the pause menu",
+      "description": "Drag the button to move it; the position is remembered. When hidden, Zetkrieg can still be opened from the level complete screen.",
+      "default": true
+    },
+    "interface-title": {
+      "type": "title",
+      "name": "Interface"
+    },
+    "replace-practice-bar": {
+      "type": "bool",
+      "name": "Zetkrieg instead of practice bar",
+      "description": "Replace Geometry Dash's practice bar in the pause menu and level info page with the Zetkrieg progression bar.",
+      "default": true
+    },
+    "bar-run-color": {
+      "type": "color",
+      "name": "Run progression fill color",
+      "default": "#ff0052",
+      "enable-if": "replace-practice-bar"
+    },
+    "bar-session-color": {
+      "type": "color",
+      "name": "Session progression fill color",
+      "default": "#ffc8cf",
+      "enable-if": "replace-practice-bar"
+    },
+    "developer-title": {
+      "type": "title",
+      "name": "Developer"
+    },
+    "debug-logs": {
+      "type": "bool",
+      "name": "Debug logs",
+      "description": "Write detailed diagnostic logs (attempt assignment, auto jump decisions, webhook results without the URL).",
+      "default": false
+    }
+  },
+  "dependencies": [
+    {
+      "id": "geode.node-ids",
+      "version": ">=v1.24.0",
+      "importance": "required"
+    }
+  ]
+}
