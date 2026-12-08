@@ -88,7 +88,6 @@ void SessionHud::refresh(Profile* profile) {
             shadow->setString(texts[idx].c_str());
         }
     }
-    this->setOpacity(255);
     this->setVisible(true);
     // Profile refreshes are infrequent (not per-frame); relayout also restores
     // label scale/position after any game-side UI reset, even when text is same.
@@ -116,7 +115,6 @@ void SessionHud::applySettings(bool practiceMode) {
         this->setVisible(false);
         return;
     }
-    this->setOpacity(255);
     this->setVisible(true);
     this->relayout();
 }
