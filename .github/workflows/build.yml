@@ -59,23 +59,6 @@ jobs:
           # Keep an intermediate artifact for the optional multi-platform merge.
           combine: true
 
-      - name: Surface Android64 compiler diagnostics
-        if: ${{ failure() && steps.build.outcome == 'failure' }}
-        shell: bash
-        run: |
-          set +e
-          cmake --build build --config Release --verbose --parallel > /tmp/zetkrieg-build-diagnostics.log 2>&1
-          python3 - <<'PY'
-          import pathlib, re
-          lines = pathlib.Path('/tmp/zetkrieg-build-diagnostics.log').read_text(errors='replace').splitlines()
-          matches = [line for line in lines if re.search(r'(fatal error:|\berror:|undefined reference|CMake Error|ninja: build stopped|FAILED:|could not load cache)', line, re.I)]
-          if not matches:
-              matches = lines[-30:]
-          for line in matches[-30:]:
-              line = line[:1800].replace('%', '%25')
-              print('::error::build diagnostic: ' + line)
-          PY
-
       - name: Verify the Android64 package
         shell: bash
         run: |
@@ -136,7 +119,6 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Build secondary platform
-        id: build
         uses: geode-sdk/build-geode-mod@main
         with:
           sdk: given
@@ -144,24 +126,6 @@ jobs:
           build-config: Release
           combine: true
           target: ${{ matrix.config.target }}
-
-      - name: Surface secondary compiler diagnostics
-        if: ${{ failure() && steps.build.outcome == 'failure' }}
-        shell: bash
-        run: |
-          set +e
-          cmake --build build --config Release --verbose --parallel > /tmp/zetkrieg-build-diagnostics.log 2>&1
-          python3 - <<'PY'
-          import pathlib, re
-          log = pathlib.Path('/tmp/zetkrieg-build-diagnostics.log')
-          lines = log.read_text(errors='replace').splitlines() if log.exists() else []
-          matches = [line for line in lines if re.search(r'(fatal error:|\berror:|undefined reference|CMake Error|FAILED:|could not load cache)', line, re.I)]
-          if not matches:
-              matches = lines[-30:]
-          for line in matches[-30:]:
-              line = line[:1800].replace('%', '%25')
-              print('::error::build diagnostic: ' + line)
-          PY
 
   package:
     name: Package all successfully built platforms
