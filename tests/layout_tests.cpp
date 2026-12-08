@@ -92,7 +92,7 @@ static void dumpJson(std::vector<Screen> const& screens) {
         std::string hud = "[";
         for (int pi = 0; pi < HUD_POSITION_COUNT; ++pi) {
             auto const pos = static_cast<HudPosition>(pi);
-            auto const pl = placeHud(s.w, s.h, pos, 190.f, 64.f, false);
+            auto const pl = placeHud(s.w, s.h, pos, 202.f, 72.f, false);
             if (pi) hud += ",";
             hud += std::string("{\"name\":\"") + hudPositionName(pos) + "\",\"r\":" + jsonRect(pl.rect) + ",\"ax\":" + std::to_string(pl.anchorX) + "}";
         }
@@ -173,8 +173,8 @@ int main(int argc, char** argv) {
         for (int pi = 0; pi < HUD_POSITION_COUNT; ++pi) {
             auto const pos = static_cast<HudPosition>(pi);
             for (bool practice : {false, true}) {
-                // typical block: 4 lines of bigFont at scale .45 ("BEST RUN: 82.87% - 100.00%")
-                auto const pl = placeHud(s.w, s.h, pos, 190.f, 64.f, practice);
+                // Typical three-line block plus compact contrast panel and padding.
+                auto const pl = placeHud(s.w, s.h, pos, 202.f, 72.f, practice);
                 Rect const actual = pl.boundsFromNodeAnchor();
                 std::string const hctx = ctx + " hud " + hudPositionName(pos) + (practice ? " (practice)" : "");
                 check(std::fabs(actual.x - pl.rect.x) < 1e-3f && std::fabs(actual.y - pl.rect.y) < 1e-3f,

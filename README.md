@@ -1,6 +1,6 @@
 # Zetkrieg
 
-**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.0
+**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.1
 
 **Zetkrieg** is a Geometry Dash [Geode](https://geode-sdk.org) mod that recreates the
 [Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg) practice-tracker workflow and adds:
@@ -12,6 +12,12 @@
 
 Targets **Geode 6.1.0 / Geometry Dash 2.2091**. **Android 64-bit (arm64-v8a) is the primary platform**;
 Windows, macOS, iOS and Android 32-bit are built as well.
+
+## v1.1.1 (HUD polish and lifecycle fix)
+
+- The in-game session HUD is now a compact three-line RUN / SESSION / RANGE block; the redundant BEST RUN line is removed without changing best-run tracking or its Run/Profile/recap displays.
+- HUD labels restore their visible opacity/scale/position at event-driven refreshes, and the existing HUD node is retained and reattached if Geometry Dash rebuilds its UI layer during a reset or start-position switch. The HUD is not recreated per frame.
+- The HUD relayouts on screen-size changes, keeps mobile-safe bounds, and uses a restrained dark shadow for contrast.
 
 ## v1.1.0 (new features + fixes)
 
@@ -124,7 +130,7 @@ pause menu and end screen.
 1. Open **Actions → Build Zetkrieg → Run workflow** (pushes and pull requests also run CI).
 2. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
 3. Download **`zetkrieg-android64`** for the Android-first package. The separate **`zetkrieg-geode`** artifact contains the platforms that built.
-4. A version tag matching `mod.json` (for example `v1.1.0`) creates a Release only after every platform job succeeds.
+4. A version tag matching `mod.json` (for example `v1.1.1`) creates a Release only after every platform job succeeds.
 
 The workflow uses the official `geode-sdk/build-geode-mod` action, selects Geode SDK from `mod.json`, explicitly builds target `Android64` with the Android NDK's `arm64-v8a` ABI, and uploads the verified `.geode` file as `kaito.zetkrieg.geode`.
 

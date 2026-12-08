@@ -76,12 +76,22 @@ public:
                 auto const labelSize = label->getContentSize();
                 float scale = .45f;
                 if (labelSize.width > 0.f) scale = std::min(scale, barW / labelSize.width);
-                label->setScale(std::max(scale, .1f));
+                scale = std::max(scale, .1f);
+                float const scaledHeight = labelSize.height * scale;
+                float const labelY = barH + scaledHeight * .5f + 5.f;
+                if (auto* shadow = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt")) {
+                    shadow->setColor({0, 0, 0});
+                    shadow->setOpacity(210);
+                    shadow->setScale(scale);
+                    shadow->setAnchorPoint({.5f, .5f});
+                    shadow->setPosition({goalX + 1.f, labelY - 1.f});
+                    container->addChild(shadow, 2);
+                }
+                label->setScale(scale);
                 label->setAnchorPoint({.5f, .5f});
                 label->setColor(color);
-                float const scaledHeight = labelSize.height * label->getScale();
-                label->setPosition({goalX, barH + scaledHeight * .5f + 5.f});
-                container->addChild(label, 2);
+                label->setPosition({goalX, labelY});
+                container->addChild(label, 3);
             }
         }
     }

@@ -58,8 +58,9 @@ class $modify(ZetPlayLayer, PlayLayer) {
         bool applyingJump = false;
         bool warnedMissingStartPos = false;
 
-        // in-game overlays (owned by the PlayLayer node tree)
-        ui::SessionHud* hud = nullptr;
+        // The HUD can be detached when Geometry Dash rebuilds its UI layer.
+        // Retain it independently so the same label nodes can be reattached safely.
+        Ref<ui::SessionHud> hud;
     };
 
     static void onModify(auto& self) {
@@ -90,28 +91,53 @@ class $modify(ZetPlayLayer, PlayLayer) {
         if (m_fields->hud) m_fields->hud->applySettings(m_isPracticeMode);
     }
 
+    void update(float dt) {
+        PlayLayer::update(dt);
+        if (!m_fields->setupDone || !m_fields->hud) return;
+
+        // Geometry Dash may clear or replace m_uiLayer's children on a restart
+        // or start-position switch. Keep the existing HUD/labels alive and
+        // reattach only when its actual parent changes; no per-frame rebuild.
+        if (this->reattachHudIfNeeded()) {
+            auto* profile = ZetStore::get()->profileForKey(m_fields->levelKey);
+            m_fields->hud->refresh(profile);
+            m_fields->hud->applySettings(m_isPracticeMode);
+        }
+        m_fields->hud->relayoutIfWindowSizeChanged();
+    }
+
     // ------------------------------------------------------------------
     // Overlays: session info HUD + progress bar markers
     // ------------------------------------------------------------------
+    bool reattachHudIfNeeded() {
+        if (!m_fields->hud) return false;
+        auto* desiredParent = m_uiLayer ? static_cast<CCNode*>(m_uiLayer) : static_cast<CCNode*>(this);
+        if (m_fields->hud->getParent() == desiredParent) return false;
+        if (m_fields->hud->getParent()) m_fields->hud->removeFromParent();
+        desiredParent->addChild(m_fields->hud, 100);
+        return true;
+    }
+
     void createOverlays() {
-        if (m_fields->hud) return;
-        auto* hud = ui::SessionHud::create();
-        if (!hud) return;
-        // The UI layer is not moved by the camera; fall back to the PlayLayer itself.
-        if (m_uiLayer) m_uiLayer->addChild(hud, 100);
-        else this->addChild(hud, 100);
-        m_fields->hud = hud;
+        if (!m_fields->hud) {
+            auto* hud = ui::SessionHud::create();
+            if (!hud) return;
+            m_fields->hud = hud;
+        }
+        this->reattachHudIfNeeded();
         this->refreshOverlays();
-        hud->applySettings(m_isPracticeMode);
+        m_fields->hud->applySettings(m_isPracticeMode);
     }
 
     void refreshOverlays() {
+        this->reattachHudIfNeeded();
         auto* profile = ZetStore::get()->profileForKey(m_fields->levelKey);
         if (m_fields->hud) m_fields->hud->refresh(profile);
         ui::ProgressMarkers::rebuild(this, profile, m_fields->startPositions);
     }
 
     void applyDisplaySettings() {
+        this->reattachHudIfNeeded();
         if (m_fields->hud) m_fields->hud->applySettings(m_isPracticeMode);
         ui::ProgressMarkers::rebuild(this, ZetStore::get()->profileForKey(m_fields->levelKey), m_fields->startPositions);
     }
