@@ -15,7 +15,7 @@ Windows, macOS, iOS and Android 32-bit are built as well.
 
 ## v1.1.1 (HUD polish and lifecycle hardening)
 
-- The in-game session HUD is now a compact three-line RUN / SESSION / RANGE block; the redundant BEST RUN line is removed without changing best-run tracking or its Run/Profile/recap displays.
+- The in-game session HUD is now a compact three-line RUN / SESSION / RANGE block; the redundant BEST RUN line is removed without changing best-run tracking, persistence, or the existing Discord recap output.
 - HUD labels restore their visible opacity/scale/position at event-driven refreshes, and the existing HUD node is retained and reattached if a parent change is detected during a reset or start-position switch. The HUD is not recreated per frame.
 - The HUD relayouts on screen-size changes, keeps mobile-safe bounds, and uses a restrained dark shadow for contrast.
 - The original disappearing-text report still needs in-game confirmation; the lifecycle changes are preventive hardening rather than a verified root-cause fix.

@@ -100,7 +100,7 @@
     "show-hud": {
       "type": "bool",
       "name": "Session info during gameplay",
-      "description": "Show RUN, SESSION, the session range and your best run on screen while playing.",
+      "description": "Show RUN, SESSION, and the session range on screen while playing.",
       "default": true
     },
     "hud-position": {
