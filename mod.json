@@ -8,7 +8,7 @@
   },
   "id": "kaito.zetkrieg",
   "name": "Zetkrieg",
-  "version": "v1.1.1",
+  "version": "v1.1.2",
   "developer": "KaitoShin0",
   "description": "Blitzkrieg-style run & session tracker with Auto Jump and Discord recaps",
   "tags": [
@@ -140,19 +140,20 @@
     "show-indicators": {
       "type": "bool",
       "name": "Active session goal marker",
-      "description": "Show only the active session's goal on the level progress bar with an editable label above it.",
+      "description": "Show only the active session's goal on the level progress bar with an editable label and pointer below it.",
       "default": true
     },
     "indicator-color": {
       "type": "color",
       "name": "Session marker color",
+      "description": "Colors the goal line and pointer and sets the base tint for the label's highlight gradient.",
       "default": "#ffd700",
       "enable-if": "show-indicators"
     },
     "goal-label": {
       "type": "string",
       "name": "Session goal label",
-      "description": "Text shown directly above the active session goal marker.",
+      "description": "Text shown directly below the active session goal marker's pointer.",
       "default": "Goal!",
       "enable-if": "show-indicators"
     },

@@ -199,6 +199,40 @@ int main(int argc, char** argv) {
                     f.tabs[0].w);
     }
 
+    // Goal callouts stay centered under the existing line, with the text below
+    // the pointer and fitted to the visible screen on mobile/desktop widths.
+    {
+        for (auto const& s : screens) {
+            float const barW = s.w * .84f;
+            float const barLeft = (s.w - barW) * .5f;
+            float const inset = 2.5f;
+            float const span = barW - 2.f * inset;
+            std::string const ctx = std::string("[") + s.name + "] goal callout";
+            for (float percent : {1.f, 25.f, 50.f, 75.f, 99.f, 100.f}) {
+                float const localX = inset + span * percent / 100.f;
+                float const worldX = barLeft + localX;
+                auto const callout = goalCalloutLayout(localX, 180.f, 24.f, .45f, worldX, 1.f, 6.f, s.w - 6.f);
+                float const textHalfW = 90.f * callout.labelScale;
+                float const textTop = callout.labelCenterY + 12.f * callout.labelScale;
+                std::string const item = ctx + " at " + std::to_string(static_cast<int>(percent)) + "%";
+                check(std::fabs(callout.centerX - localX) < 1e-4f, item + " text and pointer share marker center");
+                check(std::fabs(callout.triangleTipY - callout.lineBottomY) < 1e-4f, item + " pointer touches line end");
+                check(callout.triangleBaseY < callout.triangleTipY, item + " pointer faces upward");
+                check(textTop < callout.triangleBaseY, item + " text is below the triangle");
+                check(textTop < 0.f, item + " text clears the progress bar");
+                check(callout.labelScale > 0.f && callout.labelScale <= .45f, item + " text scale is positive and capped");
+                check(worldX - textHalfW >= 6.f - 1e-3f && worldX + textHalfW <= s.w - 6.f + 1e-3f,
+                      item + " text stays inside horizontal safe margins");
+            }
+            float const endX = barLeft + inset + span;
+            auto const longLabel = goalCalloutLayout(inset + span, 420.f, 24.f, .45f, endX, 1.f, 6.f, s.w - 6.f);
+            check(longLabel.labelScale > 0.f && longLabel.labelScale < .45f, ctx + " long edge label scales down");
+            check(endX - 210.f * longLabel.labelScale >= 6.f - 1e-3f &&
+                      endX + 210.f * longLabel.labelScale <= s.w - 6.f + 1e-3f,
+                  ctx + " long edge label remains visible");
+        }
+    }
+
     // Progress marker resolves only the selected session goal against actual
     // Start Positions; stale goals disappear and the level end remains valid.
     {

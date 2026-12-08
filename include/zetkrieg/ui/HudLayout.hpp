@@ -138,4 +138,42 @@ inline std::optional<float> resolveSessionGoalPercent(float sessionGoal, std::ve
     return resolved;
 }
 
+// A compact callout attached to the lower end of the progress-bar marker.
+// Cocos2d uses a bottom-left origin, so negative y values place the pointer
+// and its label below the bar without touching the bar itself.
+inline constexpr float GOAL_MARKER_LINE_OVERHANG = 2.f;
+inline constexpr float GOAL_POINTER_HEIGHT = 4.5f;
+inline constexpr float GOAL_POINTER_HALF_WIDTH = 3.5f;
+inline constexpr float GOAL_POINTER_TEXT_GAP = 2.f;
+inline constexpr float GOAL_LABEL_EDGE_PADDING = 6.f;
+
+struct GoalCalloutLayout {
+    float centerX = 0.f;
+    float lineBottomY = 0.f;
+    float triangleTipY = 0.f;
+    float triangleBaseY = 0.f;
+    float labelCenterY = 0.f;
+    float labelScale = 0.f;
+};
+
+// Keeps the text centered on the marker and scales it only as much as needed
+// to fit inside the visible horizontal safe area (including on phone screens).
+inline GoalCalloutLayout goalCalloutLayout(float markerLocalX, float labelWidth, float labelHeight, float preferredScale,
+                                           float markerWorldX, float worldUnitsPerLocalX, float safeLeftWorldX,
+                                           float safeRightWorldX) {
+    float scale = std::max(0.f, preferredScale);
+    float const widthAtUnitScale = labelWidth * std::fabs(worldUnitsPerLocalX);
+    if (widthAtUnitScale > 0.f) {
+        float const halfRoom = std::max(0.f, std::min(markerWorldX - safeLeftWorldX, safeRightWorldX - markerWorldX));
+        float const maxScale = (2.f * halfRoom) / widthAtUnitScale;
+        scale = std::min(scale, maxScale);
+    }
+
+    float const lineBottomY = -GOAL_MARKER_LINE_OVERHANG;
+    float const triangleTipY = lineBottomY;
+    float const triangleBaseY = triangleTipY - GOAL_POINTER_HEIGHT;
+    float const labelCenterY = triangleBaseY - GOAL_POINTER_TEXT_GAP - labelHeight * scale * .5f;
+    return {markerLocalX, lineBottomY, triangleTipY, triangleBaseY, labelCenterY, scale};
+}
+
 } // namespace zetkrieg::ui::layout

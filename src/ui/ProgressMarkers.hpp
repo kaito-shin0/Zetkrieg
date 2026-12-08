@@ -1,9 +1,9 @@
 #pragma once
 
 // One active-session goal marker on GD's level progress bar (PlayLayer::m_progressBar).
-// The marker and its label are children of the bar, so they follow its position,
-// scale and visibility (other mods that move or hide the bar keep working).
-// Rebuilds remove the previous container before adding the current goal.
+// The line, upward pointer and label are children of the bar, so the complete
+// callout follows its position, scale and visibility (other mods that move or
+// hide the bar keep working). Rebuilds remove the previous container first.
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/PlayLayer.hpp>
@@ -13,6 +13,7 @@
 #include "../utils/StartPositions.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace zetkrieg::ui {
@@ -65,33 +66,56 @@ public:
 
         ccColor3B const color = store->indicatorColor();
         float const markerW = 2.5f;
-        float const markerH = barH + 4.f;
+        float const markerH = barH + 2.f * layout::GOAL_MARKER_LINE_OVERHANG;
         auto* marker = CCLayerColor::create(ccc4(color.r, color.g, color.b, 255), markerW, markerH);
-        marker->setPosition({goalX - markerW * .5f, (barH - markerH) * .5f});
+        marker->setAnchorPoint({0.f, 0.f});
+        marker->setPosition({goalX - markerW * .5f, -layout::GOAL_MARKER_LINE_OVERHANG});
         container->addChild(marker, 1);
 
         std::string const labelText = store->goalLabel();
         if (!labelText.empty()) {
-            if (auto* label = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt")) {
+            auto* label = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt");
+            auto* shadow = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt");
+            if (label && shadow) {
                 auto const labelSize = label->getContentSize();
-                float scale = .45f;
-                if (labelSize.width > 0.f) scale = std::min(scale, barW / labelSize.width);
-                scale = std::max(scale, .1f);
-                float const scaledHeight = labelSize.height * scale;
-                float const labelY = barH + scaledHeight * .5f + 5.f;
-                if (auto* shadow = CCLabelBMFont::create(labelText.c_str(), "bigFont.fnt")) {
-                    shadow->setColor({0, 0, 0});
-                    shadow->setOpacity(210);
-                    shadow->setScale(scale);
-                    shadow->setAnchorPoint({.5f, .5f});
-                    shadow->setPosition({goalX + 1.f, labelY - 1.f});
-                    container->addChild(shadow, 2);
+                auto* director = CCDirector::sharedDirector();
+                auto const visibleOrigin = director->getVisibleOrigin();
+                auto const visibleSize = director->getVisibleSize();
+                auto const markerWorld = bar->convertToWorldSpace({goalX, 0.f});
+                auto const nextWorld = bar->convertToWorldSpace({goalX + 1.f, 0.f});
+                float const worldUnitsPerLocalX = std::fabs(nextWorld.x - markerWorld.x);
+                auto const callout = layout::goalCalloutLayout(
+                    goalX, labelSize.width, labelSize.height, .45f, markerWorld.x, worldUnitsPerLocalX,
+                    visibleOrigin.x + layout::GOAL_LABEL_EDGE_PADDING,
+                    visibleOrigin.x + visibleSize.width - layout::GOAL_LABEL_EDGE_PADDING);
+
+                if (auto* pointer = CCDrawNode::create()) {
+                    pointer->setContentSize(bar->getContentSize());
+                    pointer->setAnchorPoint({0.f, 0.f});
+                    pointer->setPosition({0.f, 0.f});
+                    CCPoint vertices[3] = {
+                        {callout.centerX, callout.triangleTipY},
+                        {callout.centerX - layout::GOAL_POINTER_HALF_WIDTH, callout.triangleBaseY},
+                        {callout.centerX + layout::GOAL_POINTER_HALF_WIDTH, callout.triangleBaseY},
+                    };
+                    ccColor4F const fillColor{color.r / 255.f, color.g / 255.f, color.b / 255.f, 1.f};
+                    ccColor4F const outlineColor{0.f, 0.f, 0.f, .85f};
+                    pointer->drawPolygon(vertices, 3, fillColor, .75f, outlineColor);
+                    container->addChild(pointer, 2);
                 }
-                label->setScale(scale);
+
+                shadow->setColor({0, 0, 0});
+                shadow->setOpacity(210);
+                shadow->setScale(callout.labelScale);
+                shadow->setAnchorPoint({.5f, .5f});
+                shadow->setPosition({callout.centerX + 1.f, callout.labelCenterY - 1.f});
+                container->addChild(shadow, 3);
+
+                label->setScale(callout.labelScale);
                 label->setAnchorPoint({.5f, .5f});
-                label->setColor(color);
-                label->setPosition({goalX, labelY});
-                container->addChild(label, 3);
+                label->setPosition({callout.centerX, callout.labelCenterY});
+                applyGoalTextGradient(label, color);
+                container->addChild(label, 4);
             }
         }
     }
@@ -99,6 +123,32 @@ public:
     static void clear(PlayLayer* pl) {
         if (!pl || !pl->m_progressBar) return;
         if (auto* old = pl->m_progressBar->getChildByID(CONTAINER_ID)) old->removeFromParent();
+    }
+
+private:
+    // bigFont.fnt is Geometry Dash's bold built-in bitmap font. Tint each
+    // glyph along a subtle base-to-highlight ramp derived from the existing
+    // marker-color setting, so customization stays synchronized.
+    static void applyGoalTextGradient(CCLabelBMFont* label, ccColor3B baseColor) {
+        using namespace geode::prelude;
+        if (!label) return;
+        label->setColor({255, 255, 255});
+        label->setOpacity(255);
+
+        auto* glyphs = label->getChildren();
+        if (!glyphs) return;
+        unsigned int const glyphCount = glyphs->count();
+        for (unsigned int i = 0; i < glyphCount; ++i) {
+            auto* glyph = typeinfo_cast<CCSprite*>(glyphs->objectAtIndex(i));
+            if (!glyph) continue;
+            float const t = glyphCount > 1 ? static_cast<float>(i) / static_cast<float>(glyphCount - 1) : .5f;
+            float const highlight = .32f * t;
+            auto blend = [highlight](GLubyte channel) {
+                return static_cast<GLubyte>(static_cast<float>(channel) + (255.f - static_cast<float>(channel)) * highlight);
+            };
+            glyph->setColor({blend(baseColor.r), blend(baseColor.g), blend(baseColor.b)});
+            glyph->setOpacity(255);
+        }
     }
 };
 

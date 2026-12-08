@@ -1,6 +1,6 @@
 # Zetkrieg
 
-**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.1
+**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.2
 
 **Zetkrieg** is a Geometry Dash [Geode](https://geode-sdk.org) mod that recreates the
 [Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg) practice-tracker workflow and adds:
@@ -12,6 +12,12 @@
 
 Targets **Geode 6.1.0 / Geometry Dash 2.2091**. **Android 64-bit (arm64-v8a) is the primary platform**;
 Windows, macOS, iOS and Android 32-bit are built as well.
+
+## v1.1.2 (Geometry Dash-style session goal callout)
+
+- The active-session goal keeps its existing vertical line and now places a small upward-pointing triangle and editable label directly below it, centered as one callout.
+- Uses the built-in bold `bigFont.fnt`, a restrained dark shadow, and a subtle gradient from the user-selected marker color toward a lighter highlight. The line and pointer retain the selected marker color; no external font or extra color setting is required.
+- Callout sizing fits the visible horizontal safe area, and pure layout tests cover the line/pointer/text order and edge fitting across phone, tablet, and desktop aspect ratios.
 
 ## v1.1.1 (HUD polish and lifecycle hardening)
 
@@ -131,7 +137,7 @@ pause menu and end screen.
 1. Open **Actions → Build Zetkrieg → Run workflow** (pushes and pull requests also run CI).
 2. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
 3. Download **`zetkrieg-android64`** for the Android-first package. The separate **`zetkrieg-geode`** artifact contains the platforms that built.
-4. A version tag matching `mod.json` (for example `v1.1.1`) creates a Release only after every platform job succeeds.
+4. A version tag matching `mod.json` (for example `v1.1.2`) creates a Release only after every platform job succeeds.
 
 The workflow uses the official `geode-sdk/build-geode-mod` action, selects Geode SDK from `mod.json`, explicitly builds target `Android64` with the Android NDK's `arm64-v8a` ABI, and uploads the verified `.geode` file as `kaito.zetkrieg.geode`.
 

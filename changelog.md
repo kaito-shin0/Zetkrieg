@@ -1,3 +1,8 @@
+# v1.1.2
+- **Redesigned:** the active session goal callout now shows the unchanged vertical marker, a small upward pointer, then the editable label below it.
+- **Polished:** the label uses Geometry Dash's built-in bold `bigFont.fnt`, a subtle marker-color-to-highlight gradient, and a restrained dark shadow; the pointer matches the marker color.
+- **Responsive:** callout text remains centered and scales to the visible safe area; the marker, pointer, and label follow the progress bar together.
+
 # v1.1.0
 - **Fixed (build):** `src/main.cpp` used a generic lambda for `listenForSettingChanges`, which does not compile with Geode's callback traits; the listeners now use typed lambdas.
 - **New:** session markers on the level progress bar: one marker per session end of the current run (positions from the real start positions), the current session highlighted; close markers merge; customizable color (gold by default).
