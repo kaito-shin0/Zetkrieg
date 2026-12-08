@@ -11,6 +11,8 @@
 #include "../utils/LevelKey.hpp"
 #include "../utils/StartPositions.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <ctime>
 
 using namespace geode::prelude;
@@ -20,9 +22,10 @@ using namespace zetkrieg;
 // PlayLayer hook: attempt tracking (Blitzkrieg workflow) + Auto Jump.
 //
 // Attempt lifecycle:
-//   resetLevel()      -> attempt starts at getCurrentPercent()
+//   resetLevel()      -> finish a live restart attempt, then start the next one
 //   destroyPlayer()   -> attempt ends at getCurrentPercent() (player dead)
 //   levelComplete()   -> attempt ends at 100%
+//   switchStartPos()  -> explicit jump closes the old attempt and tracks the new start
 //
 // Start position switching (v1.0.1 fix):
 //   Every switch goes through switchStartPos(), which performs exactly the
@@ -47,6 +50,18 @@ class $modify(ZetPlayLayer, PlayLayer) {
         bool hasRespawned = false;
         float attStartPercent = 0.f;
         float attStartTime = 0.f;
+
+        // Per-attempt progress crossing. The target is frozen from the active
+        // Start Position so resets and cursor changes cannot redirect it.
+        bool hasProgressSample = false;
+        float lastProgressPercent = 0.f;
+        int trackedRunIndex = -1;
+        int trackedSessionIndex = -1;
+        float trackedTargetPercent = 0.f;
+        bool completedDuringAttempt = false;
+        bool pendingRunRecap = false;
+        int pendingRunIndex = -1;
+        int pendingSessionIndex = -1;
 
         // noclip detection (same idea as Blitzkrieg)
         CCObject* firstIgnoredDamageObject = nullptr;
@@ -93,7 +108,13 @@ class $modify(ZetPlayLayer, PlayLayer) {
 
     void update(float dt) {
         PlayLayer::update(dt);
-        if (!m_fields->setupDone || !m_fields->hud) return;
+        if (!m_fields->setupDone) return;
+
+        // Completion detection is independent from HUD creation/visibility.
+        // Sample after GD updates player movement so a frame that jumps over a
+        // target still produces a below -> at/above crossing.
+        this->observeSessionProgress(this->currentProgressPercent());
+        if (!m_fields->hud) return;
 
         // Geometry Dash may clear or replace m_uiLayer's children on a restart
         // or start-position switch. Keep the existing HUD/labels alive and
@@ -145,11 +166,21 @@ class $modify(ZetPlayLayer, PlayLayer) {
     void startGame() {
         PlayLayer::startGame();
         m_fields->gameStarted = true;
-        // The initial reset may have happened before the jump was queued.
-        if (m_fields->hasPendingJump && !m_fields->applyingJump) this->applyPendingJump();
+        // The initial reset may have happened before the jump was queued. Do
+        // not count that zero-progress setup reset as a played attempt; the
+        // selected start position begins the first tracked attempt instead.
+        if (m_fields->hasPendingJump && !m_fields->applyingJump) {
+            if (m_fields->hasRespawned) {
+                m_fields->hasRespawned = false;
+                this->clearSessionProgressTracking();
+            }
+            this->applyPendingJump();
+            if (!m_fields->hasRespawned) this->onAttemptStarted();
+        }
     }
 
     void resetLevel() {
+        if (!m_fields->applyingJump && m_fields->hasRespawned) this->finishActiveAttemptForTransition();
         if (!m_fields->applyingJump && m_fields->hasPendingJump) {
             // Replace this reset by a full start position switch (between attempts).
             if (this->applyPendingJump()) return;
@@ -159,6 +190,8 @@ class $modify(ZetPlayLayer, PlayLayer) {
     }
 
     void levelComplete() {
+        // Sample the terminal boundary before GD tears down player state.
+        if (!m_isPlatformer && m_fields->hasRespawned) this->observeSessionProgress(100.f);
         PlayLayer::levelComplete();
         if (!m_fields->hasRespawned) return;
         m_fields->hasRespawned = false;
@@ -178,16 +211,30 @@ class $modify(ZetPlayLayer, PlayLayer) {
         }
 
         if (!player->m_isDead || !m_fields->hasRespawned || m_isPlatformer) return;
-        m_fields->hasRespawned = false;
 
         float const endPercent = this->getCurrentPercent();
-        float const endTime = this->timeForPos(m_player1->getPosition(), 0, 0, true, 0);
+        this->observeSessionProgress(this->currentProgressPercent());
+        m_fields->hasRespawned = false;
+
+        float const endTime = m_player1 ? this->timeForPos(m_player1->getPosition(), 0, 0, true, 0) : m_fields->attStartTime;
         this->onAttemptFinished(endPercent, endTime);
     }
 
     void onQuit() {
+        auto* store = ZetStore::get();
+        auto* profile = store->profileForKey(m_fields->levelKey);
+        if (m_fields->pendingRunRecap && profile && m_fields->hasRespawned && !m_isPlatformer) {
+            // A run may become complete at a target while the player is still
+            // alive. Count that active attempt before delivering its snapshot.
+            float const endPercent = this->currentProgressPercent();
+            float const endTime = m_player1 ? this->timeForPos(m_player1->getPosition(), 0, 0, true, 0) : m_fields->attStartTime;
+            this->observeSessionProgress(endPercent);
+            m_fields->hasRespawned = false;
+            this->onAttemptFinished(endPercent, endTime);
+        }
+        if (profile) this->dispatchPendingRunRecap(*profile);
         // Leaving the level: write pending progression to disk.
-        ZetStore::get()->flush();
+        store->flush();
         PlayLayer::onQuit();
     }
 
@@ -205,6 +252,16 @@ class $modify(ZetPlayLayer, PlayLayer) {
 
     // Same sequence as PlayLayer::switchToStartPosObject (GD's own switch).
     void switchStartPos(StartPosObject* target, bool forceFromStart) {
+        if (forceFromStart && m_fields->gameStarted && m_fields->hasRespawned) {
+            this->finishActiveAttemptForTransition();
+            // Finishing the attempt can complete the current session and move
+            // the cursor. Jump to the post-completion cursor, not the stale
+            // target resolved before the attempt was recorded.
+            StartPosObject* updatedTarget = nullptr;
+            if (this->resolveTarget(updatedTarget, nullptr)) target = updatedTarget;
+            m_fields->hasPendingJump = false;
+            m_fields->pendingJump = nullptr;
+        }
         m_fields->applyingJump = true;
         if (target == m_startPosObject) {
             if (forceFromStart) this->resetLevelFromStart();
@@ -220,17 +277,194 @@ class $modify(ZetPlayLayer, PlayLayer) {
         // level has started, startGame() starts it at the right offset itself.
         if (m_fields->gameStarted) this->startMusic();
         m_fields->applyingJump = false;
+        // resetLevelFromStart is the vanilla switch path and does not reliably
+        // pass through this hook's resetLevel override on every platform.
+        // Start tracking here only if that reset did not already do so.
+        if (!m_fields->hasRespawned) this->onAttemptStarted();
         debugLog("start position switched -> {} (music restarted: {})", static_cast<void*>(target), m_fields->gameStarted);
     }
 
     // ------------------------------------------------------------------
     // Attempt handling
     // ------------------------------------------------------------------
+    void finishActiveAttemptForTransition() {
+        if (!m_fields->hasRespawned || m_isPlatformer) return;
+        float const endPercent = this->getCurrentPercent();
+        float const progress = this->currentProgressPercent();
+        float const endTime = m_player1 ? this->timeForPos(m_player1->getPosition(), 0, 0, true, 0) : m_fields->attStartTime;
+        this->observeSessionProgress(progress);
+        m_fields->hasRespawned = false;
+        this->onAttemptFinished(endPercent, endTime);
+    }
+
     void onAttemptStarted() {
         this->resetAttemptState();
         m_fields->hasRespawned = true;
         m_fields->attStartPercent = this->getCurrentPercent();
         m_fields->attStartTime = m_player1 ? this->timeForPos(m_player1->getPosition(), 0, 0, true, 0) : 0.f;
+        this->beginSessionProgressTracking();
+    }
+
+    float currentProgressPercent() {
+        if (!m_player1 || !m_level || m_isPlatformer) return this->getCurrentPercent();
+        if (usesTimeBasedPercent(this)) {
+            float totalTime = static_cast<float>(m_level->m_timestamp) / 240.f;
+            if (totalTime <= 0.f) totalTime = this->timeForPos({std::max(m_levelLength, 1.f), 0.f}, 0, 0, true, 0);
+            float const currentTime = this->timeForPos(m_player1->getPosition(), 0, 0, true, 0);
+            if (totalTime > 0.f && std::isfinite(totalTime) && std::isfinite(currentTime))
+                return std::clamp(currentTime / totalTime * 100.f, 0.f, 100.f);
+        }
+        float const levelLength = std::max(m_levelLength, 1.f);
+        float const x = m_player1->getPositionX();
+        if (!std::isfinite(x)) return this->getCurrentPercent();
+        return std::clamp(x / levelLength * 100.f, 0.f, 100.f);
+    }
+
+    bool resolveSessionTargetPercent(core::Session const& session, float& out) const {
+        // A start position very close to 100% can replace the synthetic level
+        // endpoint during normalization. Prefer an exact configured target in
+        // that case; otherwise the final session ends at 100%, not at the prior
+        // Start Position that merely happens to be nearby.
+        if (session.to >= 100.f - core::EPS) {
+            for (auto const& info : m_fields->startPositions) {
+                if (info.object && std::fabs(info.percent - session.to) <= core::EPS) {
+                    out = info.percent;
+                    return true;
+                }
+            }
+            out = 100.f;
+            return true;
+        }
+
+        StartPosInfo const* best = nullptr;
+        float bestDistance = 0.3f;
+        for (auto const& info : m_fields->startPositions) {
+            if (!info.object) continue;
+            float const distance = std::fabs(info.percent - session.to);
+            if (distance <= bestDistance) {
+                bestDistance = distance;
+                best = &info;
+            }
+        }
+        if (!best) return false;
+        out = best->percent;
+        return true;
+    }
+
+    void beginSessionProgressTracking() {
+        m_fields->hasProgressSample = false;
+        m_fields->trackedRunIndex = -1;
+        m_fields->trackedSessionIndex = -1;
+        m_fields->trackedTargetPercent = 0.f;
+        m_fields->completedDuringAttempt = false;
+
+        float const initialProgress = this->currentProgressPercent();
+        if (std::isfinite(initialProgress)) {
+            m_fields->lastProgressPercent = initialProgress;
+            m_fields->hasProgressSample = true;
+        }
+
+        auto* store = ZetStore::get();
+        if ((store->ignorePracticeMode() && m_isPracticeMode) || m_fields->isNoclip || m_isPlatformer) return;
+        auto* profile = store->profileForKey(m_fields->levelKey);
+        if (!profile) return;
+
+        int const runIndex = core::firstOpenRunIndex(profile->runs);
+        if (runIndex < 0) return;
+        auto const& run = profile->runs[static_cast<std::size_t>(runIndex)];
+
+        float activeStart = m_fields->attStartPercent;
+        if (!m_startPosObject) {
+            activeStart = 0.f;
+        } else {
+            for (auto const& info : m_fields->startPositions) {
+                if (info.object == m_startPosObject) {
+                    activeStart = info.percent;
+                    break;
+                }
+            }
+        }
+
+        int sessionIndex = core::sessionIndexForStart(run, activeStart);
+        if (sessionIndex < 0) {
+            auto const cursor = store->cursorOf(*profile);
+            if (cursor.runIndex == runIndex && core::cursorExists(profile->runs, cursor)) {
+                auto const& selected = run.sessions[static_cast<std::size_t>(cursor.sessionIndex)];
+                if (selected.consider && !selected.checked && activeStart >= selected.from - 0.3f && activeStart < selected.to)
+                    sessionIndex = cursor.sessionIndex;
+            }
+        }
+        if (sessionIndex < 0) return;
+
+        float target = 0.f;
+        if (!this->resolveSessionTargetPercent(run.sessions[static_cast<std::size_t>(sessionIndex)], target)) {
+            debugLog("session {} target {}% has no matching active Start Position", sessionIndex + 1,
+                     run.sessions[static_cast<std::size_t>(sessionIndex)].to);
+            return;
+        }
+
+        m_fields->trackedRunIndex = runIndex;
+        m_fields->trackedSessionIndex = sessionIndex;
+        m_fields->trackedTargetPercent = target;
+        debugLog("tracking run {} session {} target {:.4f}% from {:.4f}%", run.number, sessionIndex + 1, target,
+                 activeStart);
+    }
+
+    void observeSessionProgress(float current) {
+        if (!std::isfinite(current)) return;
+        current = std::clamp(current, 0.f, 100.f);
+        if (!m_fields->hasProgressSample) {
+            m_fields->lastProgressPercent = current;
+            m_fields->hasProgressSample = true;
+            return;
+        }
+
+        float const previous = m_fields->lastProgressPercent;
+        m_fields->lastProgressPercent = current;
+        if (!m_fields->hasRespawned || m_fields->trackedRunIndex < 0 || m_fields->trackedSessionIndex < 0 ||
+            (ZetStore::get()->ignorePracticeMode() && m_isPracticeMode) || m_fields->isNoclip)
+            return;
+        if (!core::crossedProgressTarget(previous, current, m_fields->trackedTargetPercent)) return;
+
+        auto* store = ZetStore::get();
+        auto* profile = store->profileForKey(m_fields->levelKey);
+        if (!profile) return;
+        auto const completion = store->completeSession(*profile,
+                                                       core::Cursor{m_fields->trackedRunIndex, m_fields->trackedSessionIndex},
+                                                       core::CompletionSource::Automatic, std::time(nullptr));
+        if (!completion.completedNow) return;
+
+        m_fields->completedDuringAttempt = true;
+        if (store->showNotifications()) {
+            Notification::create(fmt::format("Session {} Completed!", m_fields->trackedSessionIndex + 1),
+                                 NotificationIcon::Success, 2.5f)
+                ->show();
+            if (completion.runCompleted) {
+                int const runNumber = profile->runs[static_cast<std::size_t>(m_fields->trackedRunIndex)].number;
+                Notification::create(fmt::format("Run {} completed!", runNumber), NotificationIcon::Success, 2.5f)->show();
+            }
+        }
+        if (completion.runCompleted) {
+            m_fields->pendingRunRecap = true;
+            m_fields->pendingRunIndex = m_fields->trackedRunIndex;
+            m_fields->pendingSessionIndex = m_fields->trackedSessionIndex;
+        }
+    }
+
+    void dispatchPendingRunRecap(Profile& profile) {
+        if (!m_fields->pendingRunRecap) return;
+        DiscordRecap::get()->onRunCompleted(profile, m_fields->pendingRunIndex, m_fields->pendingSessionIndex);
+        m_fields->pendingRunRecap = false;
+        m_fields->pendingRunIndex = -1;
+        m_fields->pendingSessionIndex = -1;
+    }
+
+    void clearSessionProgressTracking() {
+        m_fields->hasProgressSample = false;
+        m_fields->trackedRunIndex = -1;
+        m_fields->trackedSessionIndex = -1;
+        m_fields->trackedTargetPercent = 0.f;
+        m_fields->completedDuringAttempt = false;
     }
 
     void resetAttemptState() {
@@ -241,22 +475,33 @@ class $modify(ZetPlayLayer, PlayLayer) {
     void onAttemptFinished(float endPercent, float endTime) {
         auto* store = ZetStore::get();
         auto* profile = store->profileForKey(m_fields->levelKey);
-        if (!profile) return; // level without a profile is not tracked
+        if (!profile) {
+            this->clearSessionProgressTracking();
+            return; // level without a profile is not tracked
+        }
 
         if (store->ignorePracticeMode() && m_isPracticeMode) {
             debugLog("attempt ignored: practice mode");
+            this->dispatchPendingRunRecap(*profile);
+            this->clearSessionProgressTracking();
             return;
         }
         if (m_fields->isNoclip) {
             debugLog("attempt ignored: noclip detected");
             if (store->showNotifications()) Notification::create("Zetkrieg: attempt ignored (noclip)", NotificationIcon::Warning)->show();
+            this->dispatchPendingRunRecap(*profile);
+            this->clearSessionProgressTracking();
             return;
         }
 
         float const timePlayed = std::max(0.f, endTime - m_fields->attStartTime);
-        AttemptRecord const rec = store->recordAttempt(*profile, m_fields->attStartPercent, endPercent, timePlayed, std::time(nullptr));
+        AttemptRecord const rec = store->recordAttempt(*profile, m_fields->attStartPercent, endPercent, timePlayed, std::time(nullptr),
+                                                       m_fields->trackedRunIndex, m_fields->trackedSessionIndex,
+                                                       m_fields->completedDuringAttempt);
         this->notifyAttempt(*profile, rec);
         DiscordRecap::get()->onAttemptRecorded(*profile, rec);
+        this->dispatchPendingRunRecap(*profile);
+        this->clearSessionProgressTracking();
 
         // Keep the start position aligned with the (possibly new) current session.
         if (store->autoJumpEnabled()) this->queueJumpToCursor(nullptr);
@@ -271,13 +516,13 @@ class $modify(ZetPlayLayer, PlayLayer) {
         if (static_cast<std::size_t>(res.sessionIndex) >= run.sessions.size()) return;
         auto const& s = run.sessions[res.sessionIndex];
 
-        // ASCII only: GD's bitmap fonts have no unicode arrows.
         if (res.outcome == core::AttemptOutcome::RunCompleted) {
+            if (res.firstPass)
+                Notification::create(fmt::format("Session {} Completed!", res.sessionIndex + 1), NotificationIcon::Success, 2.5f)
+                    ->show();
             Notification::create(fmt::format("Run {} completed!", run.number), NotificationIcon::Success, 2.5f)->show();
         } else if (res.outcome == core::AttemptOutcome::SessionPassed && res.firstPass) {
-            Notification::create(fmt::format("Session {} passed: {} - {}", res.sessionIndex + 1, core::formatPercent(s.from),
-                                             core::formatPercent(s.to)),
-                                 NotificationIcon::Success, 2.f)
+            Notification::create(fmt::format("Session {} Completed!", res.sessionIndex + 1), NotificationIcon::Success, 2.5f)
                 ->show();
         } else if (rec.cursorMoved) {
             if (auto const* next = ZetStore::get()->currentSession(profile)) {

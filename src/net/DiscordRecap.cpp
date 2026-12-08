@@ -100,17 +100,19 @@ bool DiscordRecap::sendTest(Callback callback) {
 }
 
 void DiscordRecap::onAttemptRecorded(Profile& profile, AttemptRecord const& record) {
+    if (!core::isRunCompletionEvent(record.result)) return;
+    onRunCompleted(profile, record.result.runIndex, record.result.sessionIndex);
+}
+
+void DiscordRecap::onRunCompleted(Profile& profile, int runIndex, int sessionIndex) {
     auto* store = ZetStore::get();
     if (!store->discordEnabled() || !store->discordAutoRecap()) return;
+    if (runIndex < 0 || sessionIndex < 0 || static_cast<std::size_t>(runIndex) >= profile.runs.size()) return;
 
-    auto const& res = record.result;
-    // Session passes and ordinary deaths are deliberately quiet: only the
-    // existing progression model's first RunCompleted outcome sends a recap.
-    if (!core::isRunCompletionEvent(res)) return;
-    if (res.runIndex < 0 || res.sessionIndex < 0) return;
-    if (static_cast<std::size_t>(res.runIndex) >= profile.runs.size()) return;
-    auto const& run = profile.runs[static_cast<std::size_t>(res.runIndex)];
-    if (static_cast<std::size_t>(res.sessionIndex) >= run.sessions.size() || run.completionCounter <= 0) return;
+    auto const& run = profile.runs[static_cast<std::size_t>(runIndex)];
+    if (static_cast<std::size_t>(sessionIndex) >= run.sessions.size() || run.completionCounter <= 0 ||
+        !core::isRunDeepChecked(run))
+        return;
 
     std::string const url = store->discordWebhook();
     if (url.empty() || !core::isValidDiscordWebhookUrl(url)) {
@@ -118,9 +120,9 @@ void DiscordRecap::onAttemptRecorded(Profile& profile, AttemptRecord const& reco
         return;
     }
 
-    // Build the immutable run snapshot from the result's run/session indices,
-    // not the profile cursor (which can already point at the next run).
-    auto const recap = core::buildRecapForRun(profile.levelName, profile.runs, res.runIndex, res.sessionIndex,
+    // Build the immutable run snapshot from the completion's indices, not the
+    // profile cursor (which may already point at the next session or run).
+    auto const recap = core::buildRecapForRun(profile.levelName, profile.runs, runIndex, sessionIndex,
                                               profile.bestRun, "run", std::time(nullptr));
     std::string const payload = core::buildDiscordPayloadJson(recap);
     std::string const key = core::runCompletionRecapKey(profile.id, run.id, run.completionCounter);

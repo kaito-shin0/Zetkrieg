@@ -1,3 +1,10 @@
+# v1.1.4
+- **Reliable automatic completion:** PlayLayer progress is sampled after each gameplay update and compared with the active session's real Start Position target; crossing from below to at/above completes it immediately, even if a frame skips the exact percentage.
+- **Unified manual checklist:** Sessions-tab Mark controls use the same idempotent completion path as automatic detection. Manual provenance persists, completion state saves immediately, and repeated completions do not duplicate toasts or run events.
+- **Accurate attempt accounting:** an attempt started at a configured session Start Position stays attributed to that session through its later death/restart callback, even if it was completed mid-attempt; run totals remain independent.
+- **Conditional recap details:** automatic completed-run embeds omit Current Session; manual recaps still include the actual current session. Automatic and manual completions are labeled separately in Session Results.
+- **Mobile session toasts:** a brief success notification identifies each newly completed session; explicit run/restart behavior remains unchanged.
+
 # v1.1.3
 - **Discord recap accuracy:** session rows now show the attempts attributed to that session through its first completion; unfinished sessions show their own current attempts and an In Progress status.
 - **Run completion automation:** automatic recaps now trigger only from the existing RunCompleted progression outcome, are deduplicated by a persistent per-run completion sequence, and queue behind an in-flight webhook request.

@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
         check(sessions.list.h >= 3.f * sessions.cellHeight, ctx + " session list shows >= 3 cells");
         Rect const cellRect{0.f, 0.f, sessions.list.w, sessions.cellHeight};
         checkSlots(ctx + " session cell", cellRect, sessionCell(sessions.list.w, sessions.cellHeight).slots());
-        check(sessionCell(sessions.list.w, sessions.cellHeight).range.w >= 150.f, ctx + " session text column wide enough");
+        check(sessionCell(sessions.list.w, sessions.cellHeight).range.w >= 120.f, ctx + " session text column wide enough beside manual checklist controls");
 
         checkSlots(ctx + " autojump", f.content, autoJumpTab(f.content).slots());
         checkSlots(ctx + " discord", f.content, discordTab(f.content).slots());

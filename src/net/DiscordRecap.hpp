@@ -32,6 +32,9 @@ public:
     // Called from gameplay after an attempt; applies the auto-recap rules and
     // duplicate protection.
     void onAttemptRecorded(Profile& profile, AttemptRecord const& record);
+    // Called for centralized automatic or manual session completion when it
+    // closes a run; recaps always snapshot the completed run by its indices.
+    void onRunCompleted(Profile& profile, int runIndex, int sessionIndex);
 
     bool isBusy() const { return m_inFlight || !m_autoQueue.empty(); }
 

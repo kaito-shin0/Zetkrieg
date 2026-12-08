@@ -57,7 +57,13 @@ public:
 
     // --- gameplay ---
     // Assigns an attempt to the profile, applies automatic progression and saves.
-    AttemptRecord recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now);
+    // A frozen Start Position target keeps stats on the session being played if
+    // progress crossing completes it before the attempt later ends.
+    AttemptRecord recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now,
+                                int trackedRunIndex = -1, int trackedSessionIndex = -1,
+                                bool completedDuringAttempt = false);
+    core::SessionCompletionResult completeSession(Profile& profile, core::Cursor target,
+                                                  core::CompletionSource source, std::time_t now);
 
     // Cursor helpers (always sanitized).
     core::Cursor cursorOf(Profile& profile);

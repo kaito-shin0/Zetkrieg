@@ -21,6 +21,7 @@ struct SessionRecap {
     float to = 0.f;
     bool checked = false;
     bool consider = true;
+    bool completedManually = false;
     // For completed sessions this is attemptsToComplete; for open sessions it
     // is the current session-specific attempt count.
     int attempts = 0;
@@ -85,6 +86,7 @@ inline RunRecap buildRecapForRun(std::string levelName, std::vector<Run> const& 
         recap.to = session.to;
         recap.checked = session.checked;
         recap.consider = session.consider;
+        recap.completedManually = session.completedManually;
         recap.attempts = recapAttemptsFor(session);
         recap.timePlayed = session.timePlayed;
         if (session.consider) {
@@ -103,7 +105,7 @@ inline RunRecap buildRecapForRun(std::string levelName, std::vector<Run> const& 
     r.currentSessionNumber = currentSessionIndex + 1;
     r.currentFrom = current.from;
     r.currentTo = current.to;
-    r.currentSessionAttempts = recapAttemptsFor(current);
+    r.currentSessionAttempts = std::max(0, current.attempts);
     return r;
 }
 
@@ -204,7 +206,11 @@ inline std::vector<std::string> buildSessionLineList(RunRecap const& r) {
         std::string line = "\xE2\x80\xA2 Session " + std::to_string(session.number) + ": " +
                            formatPercent(session.from) + " \xE2\x86\x92 " + formatPercent(session.to) +
                            " | Attempts: " + std::to_string(std::max(0, session.attempts));
-        if (!session.checked) line += " (In Progress)";
+        if (session.checked) {
+            line += session.completedManually ? " | Manual \xE2\x9C\x93" : " \xE2\x9C\x93";
+        } else {
+            line += " (In Progress)";
+        }
         lines.push_back(std::move(line));
     }
     return lines;
@@ -234,9 +240,11 @@ inline std::string buildRecapPlainText(RunRecap const& r) {
     t += "Total Playtime: " + formatDuration(r.totalPlaytime) + "\n";
     t += "Overall Best Run: " + formatBestRun(r.overallBestRun) + "\n";
     t += "Session Results:\n" + buildSessionLines(r) + "\n";
-    t += "Current Session: " + std::to_string(r.currentSessionNumber) + ", " +
-         formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) + " | Attempts: " +
-         std::to_string(r.currentSessionAttempts) + "\n";
+    if (r.trigger == "manual") {
+        t += "Current Session: " + std::to_string(r.currentSessionNumber) + ", " +
+             formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) + " | Attempts: " +
+             std::to_string(r.currentSessionAttempts) + "\n";
+    }
     t += "Run Attempts: " + std::to_string(r.runAttempts) + "\n";
     t += "Run Playtime: " + formatDuration(r.runPlaytime) + "\n";
     t += "Current Run Status\nRun Completed: ";
@@ -304,17 +312,18 @@ inline std::string buildDiscordPayloadJson(RunRecap const& r) {
     description += "\xE2\x8F\xB1\xEF\xB8\x8F **Total Playtime:** " + formatDuration(r.totalPlaytime) + "\n";
     description += "\xF0\x9F\x8F\x86 **Overall Best Run:** " + formatBestRun(r.overallBestRun);
 
-    std::string const current = r.currentSessionNumber > 0
-                                    ? "Session " + std::to_string(r.currentSessionNumber) + ": " +
-                                          formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) +
-                                          " | Attempts: " + std::to_string(std::max(0, r.currentSessionAttempts))
-                                    : "No current session";
-    std::vector<DiscordEmbedField> fields = {
-        {"Current Session", current, false},
-        {"Current Run Status", r.runCompleted ? "Run Completed: \xE2\x9C\x85" : "Run In Progress: \xE2\x8F\xB3", false},
-        {"Run Attempts", std::to_string(r.runAttempts), true},
-        {"Run Playtime", formatDuration(r.runPlaytime), true},
-    };
+    std::vector<DiscordEmbedField> fields;
+    if (r.trigger == "manual") {
+        std::string const current = r.currentSessionNumber > 0
+                                        ? "Session " + std::to_string(r.currentSessionNumber) + ": " +
+                                              formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) +
+                                              " | Attempts: " + std::to_string(std::max(0, r.currentSessionAttempts))
+                                        : "No current session";
+        fields.push_back({"Current Session", current, false});
+    }
+    fields.push_back({"Current Run Status", r.runCompleted ? "Run Completed: \xE2\x9C\x85" : "Run In Progress: \xE2\x8F\xB3", false});
+    fields.push_back({"Run Attempts", std::to_string(r.runAttempts), true});
+    fields.push_back({"Run Playtime", formatDuration(r.runPlaytime), true});
 
     auto const sessionLines = buildSessionLineList(r);
     std::size_t low = 0;

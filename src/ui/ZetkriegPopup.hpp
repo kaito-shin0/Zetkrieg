@@ -58,6 +58,7 @@ protected:
     void onRestartRun(cocos2d::CCObject*);
     // sessions tab
     void onSelectSession(cocos2d::CCObject* sender);
+    void onCompleteSession(cocos2d::CCObject* sender);
     void onToggleConsider(cocos2d::CCObject* sender);
     // auto jump tab
     void onToggleAutoJump(cocos2d::CCObject* sender);

@@ -225,7 +225,7 @@ inline RunTab runTab(Rect const& c) {
 
 struct SessionsTab {
     Rect header, list;
-    float cellHeight = 36.f;
+    float cellHeight = 40.f;
     float cellGap = 4.f;
 };
 
@@ -237,23 +237,24 @@ inline SessionsTab sessionsTab(Rect const& c) {
 }
 
 struct SessionCell {
-    Rect index, range, stats, select, toggle;
+    Rect index, range, stats, select, complete, toggle;
 
     std::vector<Slot> slots() const {
         return {{"cell.index", index}, {"cell.range", range}, {"cell.stats", stats},
-                {"cell.select", select, true}, {"cell.toggle", toggle, true}};
+                {"cell.select", select, true}, {"cell.complete", complete, true}, {"cell.toggle", toggle, true}};
     }
 };
 
 inline SessionCell sessionCell(float width, float height) {
     SessionCell s;
     s.toggle = {width - 34.f, height * .5f - 15.f, 30.f, 30.f};
-    s.select = {s.toggle.x - 8.f - 72.f, height * .5f - 14.f, 72.f, 28.f};
+    s.complete = {s.toggle.x - 6.f - 56.f, height * .5f - 14.f, 56.f, 28.f};
+    s.select = {s.complete.x - 6.f - 58.f, height * .5f - 14.f, 58.f, 28.f};
     s.index = {6.f, 0.f, 26.f, height};
     float const textX = 36.f;
     float const textW = s.select.x - 6.f - textX;
-    s.range = {textX, height * .5f + 1.f, textW, 15.f};
-    s.stats = {textX, height * .5f - 14.f, textW, 13.f};
+    s.range = {textX, height * .5f + 2.f, textW, 14.f};
+    s.stats = {textX, height * .5f - 14.f, textW, 12.f};
     return s;
 }
 

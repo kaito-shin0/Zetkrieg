@@ -350,7 +350,7 @@ void ZetkriegPopup::buildSessionsTab() {
     if (!run) return;
 
     auto const L = layout::sessionsTab(c);
-    addLabel(fmt::format("Run {}  -  {} sessions  -  Select makes a session current", run->number, run->sessions.size()), L.header,
+    addLabel(fmt::format("Run {}  -  {} sessions  -  Select or Mark manually", run->number, run->sessions.size()), L.header,
              "goldFont.fnt", .45f);
 
     auto* scroll = ScrollLayer::create(CCSize{L.list.w, L.list.h});
@@ -388,9 +388,11 @@ void ZetkriegPopup::buildSessionsTab() {
 
         node->addChild(makeLabel(fmt::format("#{}", i + 1), "bigFont.fnt", cell.index, .45f, Align::Center));
         node->addChild(makeLabel(rangeText(s.from, s.to), "bigFont.fnt", cell.range, .45f, Align::Left));
-        std::string const stats = s.checked ? fmt::format("PASSED  |  {} att  |  {}", s.attempts, core::formatDuration(s.timePlayed))
-                                            : fmt::format("Best {}  |  {} att  |  {}", core::formatPercent(core::sessionBestPercent(s)),
-                                                          s.attempts, core::formatDuration(s.timePlayed));
+        std::string const stats = s.checked
+                                      ? fmt::format("{}  |  {} att  |  {}", s.completedManually ? "MANUAL" : "AUTO", s.attempts,
+                                                    core::formatDuration(s.timePlayed))
+                                      : fmt::format("Best {}  |  {} att  |  {}", core::formatPercent(core::sessionBestPercent(s)),
+                                                    s.attempts, core::formatDuration(s.timePlayed));
         auto* statLabel = makeLabel(s.consider ? stats : "Disabled (skipped by progression)", "chatFont.fnt", cell.stats, .6f, Align::Left);
         statLabel->setColor(s.checked ? ccColor3B{120, 255, 120} : ccColor3B{255, 255, 255});
         node->addChild(statLabel);
@@ -405,6 +407,13 @@ void ZetkriegPopup::buildSessionsTab() {
         selectBtn->setTag(static_cast<int>(i));
         selectBtn->setEnabled(!isCurrent && s.consider);
         menu->addChild(selectBtn);
+
+        std::string const completionText = s.checked ? (s.completedManually ? "Manual" : "Auto") : "Mark";
+        auto* completionBtn = makeButton(completionText, cell.complete, s.checked ? tex::NEUTRAL : tex::ACCENT, this,
+                                         menu_selector(ZetkriegPopup::onCompleteSession), .35f);
+        completionBtn->setTag(static_cast<int>(i));
+        completionBtn->setEnabled(!s.checked);
+        menu->addChild(completionBtn);
 
         auto* consider = makeToggle(cell.toggle, s.consider, this, menu_selector(ZetkriegPopup::onToggleConsider));
         consider->setTag(static_cast<int>(i));
@@ -426,6 +435,35 @@ void ZetkriegPopup::onSelectSession(CCObject* sender) {
     auto const cursor = ZetStore::get()->cursorOf(*p);
     ZetStore::get()->setCursor(*p, core::Cursor{cursor.runIndex, static_cast<CCNode*>(sender)->getTag()});
     afterCursorChange("Session selected");
+}
+
+void ZetkriegPopup::onCompleteSession(CCObject* sender) {
+    keepAliveThisFrame(sender);
+    auto* p = profile();
+    if (!p) return;
+    auto* button = static_cast<CCNode*>(sender);
+    if (!isInsideSessionList(button)) return;
+
+    auto* store = ZetStore::get();
+    auto const current = store->cursorOf(*p);
+    core::Cursor const target{current.runIndex, button->getTag()};
+    auto const completion = store->completeSession(*p, target, core::CompletionSource::Manual, std::time(nullptr));
+    if (!completion.completedNow) {
+        setStatus("Session is already completed", true);
+        rebuild();
+        return;
+    }
+
+    if (store->showNotifications()) {
+        Notification::create(fmt::format("Session {} Completed!", target.sessionIndex + 1), NotificationIcon::Success, 2.5f)->show();
+        if (completion.runCompleted && target.runIndex >= 0 && static_cast<std::size_t>(target.runIndex) < p->runs.size()) {
+            Notification::create(fmt::format("Run {} completed!", p->runs[static_cast<std::size_t>(target.runIndex)].number),
+                                 NotificationIcon::Success, 2.5f)
+                ->show();
+        }
+    }
+    if (completion.runCompleted) DiscordRecap::get()->onRunCompleted(*p, target.runIndex, target.sessionIndex);
+    afterCursorChange("Session manually completed");
 }
 
 void ZetkriegPopup::onToggleConsider(CCObject* sender) {

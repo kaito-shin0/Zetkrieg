@@ -44,6 +44,7 @@ matjson::Value sessionToJson(core::Session const& s) {
     o["bestRunTo"] = s.bestRunTo;
     o["checked"] = s.checked;
     o["consider"] = s.consider;
+    o["completedManually"] = s.completedManually;
     o["attempts"] = static_cast<double>(s.attempts);
     o["timePlayed"] = s.timePlayed;
     o["startedAt"] = static_cast<double>(s.startedAt);
@@ -64,6 +65,7 @@ core::Session sessionFromJson(matjson::Value const& v) {
     s.bestRunTo = static_cast<float>(numOr(v, "bestRunTo", 0));
     s.checked = boolOr(v, "checked", false);
     s.consider = boolOr(v, "consider", true);
+    s.completedManually = boolOr(v, "completedManually", false);
     s.attempts = static_cast<int>(numOr(v, "attempts", 0));
     s.timePlayed = static_cast<float>(numOr(v, "timePlayed", 0));
     s.startedAt = static_cast<std::time_t>(numOr(v, "startedAt", 0));
@@ -295,10 +297,12 @@ void ZetStore::removeProfile(std::string const& key) {
     notifyChanged();
 }
 
-AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now) {
+AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now,
+                                      int trackedRunIndex, int trackedSessionIndex, bool completedDuringAttempt) {
     AttemptRecord rec;
     rec.cursorBefore = cursorOf(profile);
-    rec.result = core::assignAttempt(profile.runs, start, end, timePlayed, now);
+    rec.result = core::assignAttempt(profile.runs, start, end, timePlayed, now, trackedRunIndex, trackedSessionIndex,
+                                     completedDuringAttempt);
 
     if (std::isfinite(start) && std::isfinite(end)) {
         float const safeStart = std::clamp(start, 0.f, 100.f);
@@ -315,7 +319,8 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     core::Cursor cursor = rec.cursorBefore;
     bool const passed = rec.result.outcome == core::AttemptOutcome::SessionPassed ||
                         rec.result.outcome == core::AttemptOutcome::RunCompleted;
-    if (passed && core::cursorExists(profile.runs, cursor)) {
+    if (passed && core::cursorExists(profile.runs, cursor) && rec.result.runIndex == cursor.runIndex &&
+        rec.result.sessionIndex == cursor.sessionIndex) {
         auto const& cs = profile.runs[cursor.runIndex].sessions[cursor.sessionIndex];
         bool const runClosed = core::isRunDeepChecked(profile.runs[cursor.runIndex]);
         if (runClosed) {
@@ -328,11 +333,36 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     rec.cursorAfter = cursor;
     rec.cursorMoved = cursor != rec.cursorBefore;
     profile.cursor = cursor;
-    // A newly-earned profile best is rare and must survive a game restart;
+    // New bests and newly completed runs are rare and must survive a restart;
     // ordinary attempt updates remain throttled to avoid Android storage churn.
-    touch(profile, rec.newBestRun);
+    touch(profile, rec.newBestRun || rec.result.outcome == core::AttemptOutcome::RunCompleted);
     notifyChanged();
     return rec;
+}
+
+core::SessionCompletionResult ZetStore::completeSession(Profile& profile, core::Cursor target,
+                                                       core::CompletionSource source, std::time_t now) {
+    core::SessionCompletionResult result;
+    result.sessionIndex = target.sessionIndex;
+    result.source = source;
+    if (!core::cursorExists(profile.runs, target)) return result;
+
+    core::Cursor const cursorBefore = cursorOf(profile);
+    result = core::completeSession(profile.runs[static_cast<std::size_t>(target.runIndex)], target.sessionIndex, source, now);
+    if (!result.completedNow) return result;
+
+    core::Cursor cursor = cursorBefore;
+    if (result.runCompleted) {
+        cursor = core::defaultCursor(profile.runs, direction());
+    } else if (cursorBefore == target && autoJumpEnabled() && autoProgression()) {
+        cursor = core::advanceAfterPass(profile.runs, target, direction());
+    }
+    profile.cursor = core::sanitizeCursor(profile.runs, cursor, direction());
+    // Completion state and manual provenance must survive app restarts as soon
+    // as they are acknowledged, not only at the next attempt or level exit.
+    touch(profile, true);
+    notifyChanged();
+    return result;
 }
 
 core::Cursor ZetStore::cursorOf(Profile& profile) {

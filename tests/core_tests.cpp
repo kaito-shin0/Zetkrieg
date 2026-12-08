@@ -239,6 +239,67 @@ static void testRunCompletionAndCursor() {
     CHECK(res2.outcome == AttemptOutcome::Dropped);
 }
 
+static void testProgressCrossingAndCentralCompletion() {
+    CHECK(crossedProgressTarget(9.5f, 10.f, 10.f));
+    CHECK(crossedProgressTarget(9.5f, 10.75f, 10.f)); // one sample may skip over the target
+    CHECK(crossedProgressTarget(9.9999f, 10.0001f, 10.f)); // keep small float differences meaningful
+    CHECK(!crossedProgressTarget(9.5f, 9.999f, 10.f));
+    CHECK(!crossedProgressTarget(10.f, 10.5f, 10.f)); // starting at/after target is not a crossing
+    CHECK(!crossedProgressTarget(11.f, 9.f, 10.f));
+    CHECK(!crossedProgressTarget(NAN, 11.f, 10.f));
+
+    auto runs = singleRun({{0.f, 10.f, false}, {10.f, 20.f, false}});
+    CHECK(sessionIndexForStart(runs[0], 0.1f) == 0);
+    CHECK(sessionIndexForStart(runs[0], 10.1f) == 1);
+
+    auto const automatic = completeSession(runs[0], 0, CompletionSource::Automatic, 100);
+    CHECK(automatic.completedNow && !automatic.runCompleted);
+    CHECK(runs[0].sessions[0].checked && !runs[0].sessions[0].completedManually);
+    CHECK(runs[0].sessions[0].attempts == 0 && runs[0].attempts == 0);
+    auto const duplicateAutomatic = completeSession(runs[0], 0, CompletionSource::Automatic, 101);
+    CHECK(!duplicateAutomatic.completedNow && !duplicateAutomatic.runCompleted);
+    CHECK(runs[0].sessions[0].completedAt == 100);
+
+    // Freeze attempt attribution to the session active at its start. Even after
+    // immediate completion, the end-of-attempt callback must not credit the
+    // next session or next run.
+    auto const attempt = assignAttempt(runs, 0.f, 9.999f, 4.f, 102, 0, 0, true); // end sampling may round below the crossed target
+    CHECK(attempt.outcome == AttemptOutcome::Counted);
+    CHECK(attempt.runIndex == 0 && attempt.sessionIndex == 0);
+    CHECK(runs[0].attempts == 1 && runs[0].sessions[0].attempts == 1);
+    CHECK(runs[0].sessions[1].attempts == 0);
+    CHECK(runs[0].sessions[0].attemptsToComplete == 1);
+
+    int const attemptsBeforeManual = runs[0].attempts;
+    int const sessionAttemptsBeforeManual = runs[0].sessions[1].attempts;
+    auto const manual = completeSession(runs[0], 1, CompletionSource::Manual, 103);
+    CHECK(manual.completedNow && manual.runCompleted);
+    CHECK(runs[0].checked && runs[0].completionCounter == 1);
+    CHECK(runs[0].sessions[1].checked && runs[0].sessions[1].completedManually);
+    CHECK(runs[0].sessions[1].attemptsToComplete == sessionAttemptsBeforeManual);
+    CHECK(runs[0].attempts == attemptsBeforeManual && runs[0].sessions[1].attempts == sessionAttemptsBeforeManual);
+    auto const duplicateManual = completeSession(runs[0], 1, CompletionSource::Manual, 104);
+    CHECK(!duplicateManual.completedNow && !duplicateManual.runCompleted);
+    CHECK(runs[0].completionCounter == 1);
+
+    auto const automaticRecap = buildRecapForRun("Example", runs, 0, 1, {}, "run", 105);
+    CHECK(automaticRecap.sessions[0].checked && !automaticRecap.sessions[0].completedManually);
+    CHECK(automaticRecap.sessions[1].checked && automaticRecap.sessions[1].completedManually);
+    auto const sessionLines = buildSessionLines(automaticRecap);
+    CHECK(sessionLines.find("Session 1: 0% \xE2\x86\x92 10% | Attempts: 1 \xE2\x9C\x93") != std::string::npos);
+    CHECK(sessionLines.find("Session 2: 10% \xE2\x86\x92 20% | Attempts: 0 | Manual \xE2\x9C\x93") != std::string::npos);
+    auto const automaticPayload = buildDiscordPayloadJson(automaticRecap);
+    CHECK(automaticPayload.find("Current Session") == std::string::npos);
+    CHECK(automaticPayload.find("Manual \xE2\x9C\x93") != std::string::npos);
+    auto const manualRecap = buildRecapForRun("Example", runs, 0, 1, {}, "manual", 106);
+    auto const manualPayload = buildDiscordPayloadJson(manualRecap);
+    CHECK(manualPayload.find("Current Session") != std::string::npos);
+
+    restartSession(runs[0], 1);
+    CHECK(!runs[0].sessions[1].checked && !runs[0].sessions[1].completedManually);
+    CHECK(runs[0].completionCounter == 1); // an explicit reset is not a new completion
+}
+
 static void testRunCompletionRecapsAndDedupe() {
     auto partial = singleRun({{0.f, 50.f, false}, {50.f, 100.f, false}});
     assignAttempt(partial, 0.f, 20.f, 3.f, 900);
@@ -273,13 +334,19 @@ static void testRunCompletionRecapsAndDedupe() {
     CHECK(snapshot.sessions[0].attempts == 1 && snapshot.sessions[1].attempts == 1);
     CHECK(formatBestRun(snapshot.overallBestRun) == "60% \xE2\x80\x93 80%");
     auto const completedPayload = buildDiscordPayloadJson(snapshot);
+    CHECK(completedPayload.find("\"username\":\"Zetkrieg\"") != std::string::npos);
+    CHECK(completedPayload.find("Zetkrieg \xE2\x80\xA2 kaito.zetkrieg \xE2\x80\xA2 trigger: run") != std::string::npos);
     CHECK(completedPayload.find("Run Completed: \xE2\x9C\x85") != std::string::npos);
     CHECK(completedPayload.find("**Total Attempts:** 2") != std::string::npos);
     CHECK(completedPayload.find("Overall Best Run:** 60% \xE2\x80\x93 80%") != std::string::npos);
+    CHECK(completedPayload.find("Current Session") == std::string::npos);
+    CHECK(completedPayload.find("Session 1: 0% \xE2\x86\x92 50% | Attempts: 1 \xE2\x9C\x93") != std::string::npos);
 
     auto const nextRun = buildRecap("Example Level", runs, cursorAfterCompletion,
                                     historicalBest, "manual", 1021);
     CHECK(nextRun.runNumber == 2); // the completion snapshot must not use this cursor
+    auto const manualPayload = buildDiscordPayloadJson(nextRun);
+    CHECK(manualPayload.find("Current Session") != std::string::npos);
 
     std::string const firstKey = runCompletionRecapKey("profile", runs[0].id, runs[0].completionCounter);
     std::vector<std::string> claimed;
@@ -351,6 +418,11 @@ static void testStatsAndFormatting() {
     CHECK(payload.find("Session End") == std::string::npos);
     CHECK(payload.find("Session Duration") == std::string::npos);
     CHECK(payload.find(" | Best:") == std::string::npos);
+
+    auto const manualCurrent = buildRecap("Example Level", runs, Cursor{0, 0}, historicalBest, "manual", 401);
+    CHECK(manualCurrent.currentSessionNumber == 1 && manualCurrent.currentSessionAttempts == 4);
+    auto const manualCurrentPayload = buildDiscordPayloadJson(manualCurrent);
+    CHECK(manualCurrentPayload.find("Session 1: 0% \xE2\x86\x92 40% | Attempts: 4") != std::string::npos);
 
     RunRecap longRecap = recap;
     longRecap.sessions.clear();
@@ -446,6 +518,7 @@ int main(int argc, char** argv) {
     }
     testGeneration();
     testAssignmentExamples();
+    testProgressCrossingAndCentralCompletion();
     testRunCompletionAndCursor();
     testRunCompletionRecapsAndDedupe();
     testStatsAndFormatting();

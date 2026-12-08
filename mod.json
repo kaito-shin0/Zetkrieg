@@ -8,9 +8,9 @@
   },
   "id": "kaito.zetkrieg",
   "name": "Zetkrieg",
-  "version": "v1.1.3",
+  "version": "v1.1.4",
   "developer": "KaitoShin0",
-  "description": "Blitzkrieg-style run & session tracker with Auto Jump and Discord recaps",
+  "description": "Blitzkrieg-style run tracker with reliable session completion, manual checks, Auto Jump, and Discord recaps",
   "tags": [
     "gameplay",
     "interface",
@@ -37,8 +37,8 @@
     },
     "show-notifications": {
       "type": "bool",
-      "name": "Show run notifications",
-      "description": "Show a small notification when a session is passed or a run is completed.",
+      "name": "Show session and run toasts",
+      "description": "Show a brief in-game toast when a session or run is completed.",
       "default": true
     },
     "auto-jump-title": {
@@ -89,7 +89,7 @@
     "discord-auto-recap": {
       "type": "bool",
       "name": "Automatically Send Recap",
-      "description": "Automatically send one Discord recap when the existing progression tracker marks a run complete.",
+      "description": "Automatically send one Discord recap when every enabled session in a run is completed automatically or manually.",
       "default": true,
       "enable-if": "discord-enabled"
     },
