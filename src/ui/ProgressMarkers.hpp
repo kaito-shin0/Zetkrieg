@@ -129,7 +129,7 @@ private:
     // bigFont.fnt is Geometry Dash's bold built-in bitmap font. Tint each
     // glyph along a subtle base-to-highlight ramp derived from the existing
     // marker-color setting, so customization stays synchronized.
-    static void applyGoalTextGradient(CCLabelBMFont* label, ccColor3B baseColor) {
+    static void applyGoalTextGradient(cocos2d::CCLabelBMFont* label, cocos2d::ccColor3B baseColor) {
         using namespace geode::prelude;
         if (!label) return;
         label->setColor({255, 255, 255});
