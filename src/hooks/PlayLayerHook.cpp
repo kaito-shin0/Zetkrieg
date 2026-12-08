@@ -320,7 +320,7 @@ class $modify(ZetPlayLayer, PlayLayer) {
         return std::clamp(x / levelLength * 100.f, 0.f, 100.f);
     }
 
-    bool resolveSessionTargetPercent(core::Session const& session, float& out) const {
+    bool resolveSessionTargetPercent(core::Session const& session, float& out) {
         // A start position very close to 100% can replace the synthetic level
         // endpoint during normalization. Prefer an exact configured target in
         // that case; otherwise the final session ends at 100%, not at the prior
