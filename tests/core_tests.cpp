@@ -221,9 +221,9 @@ static void testRunCompletionAndCursor() {
     auto st = stepCursor(runsD, Cursor{0, 0}, Direction::Forward);
     CHECK(st && st->sessionIndex == 2);
 
-    // Restart run clears everything.
+    // Restart run clears everything, including the run-scoped best attempt.
     restartRun(runs[0]);
-    CHECK(!runs[0].checked);
+    CHECK(!runs[0].checked && !runs[0].bestAttempt.valid());
     for (auto const& s : runs[0].sessions) CHECK(!s.checked && s.attempts == 0);
     CHECK(firstOpenRunIndex(runs) == 0);
 
@@ -266,9 +266,11 @@ static void testProgressCrossingAndCentralCompletion() {
     auto const attempt = assignAttempt(runs, 0.f, 9.999f, 4.f, 102, 0, 0, true); // end sampling may round below the crossed target
     CHECK(attempt.outcome == AttemptOutcome::Counted);
     CHECK(attempt.runIndex == 0 && attempt.sessionIndex == 0);
+    CHECK(attempt.newBestAttempt);
     CHECK(runs[0].attempts == 1 && runs[0].sessions[0].attempts == 1);
     CHECK(runs[0].sessions[1].attempts == 0);
     CHECK(runs[0].sessions[0].attemptsToComplete == 1);
+    BestRun const bestBeforeManual = runs[0].bestAttempt;
 
     int const attemptsBeforeManual = runs[0].attempts;
     int const sessionAttemptsBeforeManual = runs[0].sessions[1].attempts;
@@ -278,9 +280,16 @@ static void testProgressCrossingAndCentralCompletion() {
     CHECK(runs[0].sessions[1].checked && runs[0].sessions[1].completedManually);
     CHECK(runs[0].sessions[1].attemptsToComplete == sessionAttemptsBeforeManual);
     CHECK(runs[0].attempts == attemptsBeforeManual && runs[0].sessions[1].attempts == sessionAttemptsBeforeManual);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, bestBeforeManual.from));
+    CHECK(nearlyEqual(runs[0].bestAttempt.to, bestBeforeManual.to)); // manual completion alone adds no attempt
     auto const duplicateManual = completeSession(runs[0], 1, CompletionSource::Manual, 104);
     CHECK(!duplicateManual.completedNow && !duplicateManual.runCompleted);
     CHECK(runs[0].completionCounter == 1);
+
+    auto manualOnly = singleRun({{0.f, 100.f, false}});
+    auto const manualOnlyResult = completeSession(manualOnly[0], 0, CompletionSource::Manual, 105);
+    CHECK(manualOnlyResult.completedNow && manualOnly[0].attempts == 0);
+    CHECK(!manualOnly[0].bestAttempt.valid()); // marking a session is not an attempt
 
     auto const automaticRecap = buildRecapForRun("Example", runs, 0, 1, {}, "run", 105);
     CHECK(automaticRecap.sessions[0].checked && !automaticRecap.sessions[0].completedManually);
@@ -306,23 +315,30 @@ static void testRunCompletionRecapsAndDedupe() {
     assignAttempt(partial, 0.f, 30.f, 4.f, 910);
     CHECK(partial[0].attempts == 2 && partial[0].sessions[0].attempts == 2);
     CHECK(nearlyEqual(static_cast<float>(partial[0].timePlayed), 7.f));
+    CHECK(nearlyEqual(partial[0].bestAttempt.from, 0.f) && nearlyEqual(partial[0].bestAttempt.to, 30.f));
     restartSession(partial[0], 0);
     CHECK(partial[0].attempts == 0 && partial[0].sessions[0].attempts == 0);
     CHECK(nearlyEqual(static_cast<float>(partial[0].timePlayed), 0.f));
+    CHECK(nearlyEqual(partial[0].bestAttempt.from, 0.f) && nearlyEqual(partial[0].bestAttempt.to, 30.f));
     assignAttempt(partial, 50.f, 60.f, 2.f, 920);
     CHECK(partial[0].attempts == 1 && partial[0].sessions[1].attempts == 1);
+    CHECK(nearlyEqual(partial[0].bestAttempt.from, 50.f) && nearlyEqual(partial[0].bestAttempt.to, 60.f));
 
     auto runs = generateRuns({50.f}, nextId);
-    BestRun historicalBest;
-    CHECK(updateBestRun(historicalBest, 60.f, 80.f));
+    // Profile history can predate this run's reset. The current run's range
+    // must be independent and must not overwrite the longer historical tie.
+    BestRun historicalBest{0.f, 100.f};
 
     auto const first = assignAttempt(runs, 0.f, 50.f, 5.f, 1000);
     CHECK(first.outcome == AttemptOutcome::SessionPassed);
+    CHECK(first.newBestAttempt);
     CHECK(!isRunCompletionEvent(first)); // a session pass is not a run recap event
     auto const final = assignAttempt(runs, 50.f, 100.f, 7.f, 1010);
     CHECK(final.outcome == AttemptOutcome::RunCompleted);
+    CHECK(final.newBestAttempt);
     CHECK(isRunCompletionEvent(final));
     CHECK(runs[0].completionCounter == 1);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 50.f) && nearlyEqual(runs[0].bestAttempt.to, 100.f));
 
     Cursor const cursorAfterCompletion = defaultCursor(runs, Direction::Forward);
     CHECK(cursorAfterCompletion.runIndex == 1); // normal progression already points at Run 2
@@ -332,21 +348,36 @@ static void testRunCompletionRecapsAndDedupe() {
     CHECK(snapshot.completedSessions == 2 && snapshot.totalSessions == 2);
     CHECK(snapshot.totalAttempts == 2 && snapshot.runAttempts == 2);
     CHECK(snapshot.sessions[0].attempts == 1 && snapshot.sessions[1].attempts == 1);
-    CHECK(formatBestRun(snapshot.overallBestRun) == "60% \xE2\x80\x93 80%");
+    CHECK(formatBestRun(snapshot.runBestAttempt) == "50% \xE2\x80\x93 100%");
+    CHECK(formatBestRunForRecap(snapshot.runBestAttempt) == "50% \xE2\x80\x93 100% (50%)");
+    CHECK(formatBestRun(snapshot.overallBestRun) == "0% \xE2\x80\x93 100%");
+    CHECK(formatBestRunForRecap(snapshot.overallBestRun) == "0% \xE2\x80\x93 100% (100%)");
     auto const completedPayload = buildDiscordPayloadJson(snapshot);
     CHECK(completedPayload.find("\"username\":\"Zetkrieg\"") != std::string::npos);
     CHECK(completedPayload.find("Zetkrieg \xE2\x80\xA2 kaito.zetkrieg \xE2\x80\xA2 trigger: run") != std::string::npos);
     CHECK(completedPayload.find("Run Completed: \xE2\x9C\x85") != std::string::npos);
     CHECK(completedPayload.find("**Total Attempts:** 2") != std::string::npos);
-    CHECK(completedPayload.find("Overall Best Run:** 60% \xE2\x80\x93 80%") != std::string::npos);
+    CHECK(completedPayload.find("Best Run in This Run:** 50% \xE2\x80\x93 100% (50%)") != std::string::npos);
+    CHECK(completedPayload.find("Overall Best Run:** 0% \xE2\x80\x93 100% (100%)") != std::string::npos);
     CHECK(completedPayload.find("Current Session") == std::string::npos);
     CHECK(completedPayload.find("Session 1: 0% \xE2\x86\x92 50% | Attempts: 1 \xE2\x9C\x93") != std::string::npos);
 
     auto const nextRun = buildRecap("Example Level", runs, cursorAfterCompletion,
                                     historicalBest, "manual", 1021);
     CHECK(nextRun.runNumber == 2); // the completion snapshot must not use this cursor
+    CHECK(!nextRun.runBestAttempt.valid()); // never borrow the previous run's best attempt
+    CHECK(formatBestRunForRecap(nextRun.overallBestRun) == "0% \xE2\x80\x93 100% (100%)");
     auto const manualPayload = buildDiscordPayloadJson(nextRun);
     CHECK(manualPayload.find("Current Session") != std::string::npos);
+    CHECK(manualPayload.find("Best Run in This Run:** Not recorded") != std::string::npos);
+    CHECK(manualPayload.find("Overall Best Run:** 0% \xE2\x80\x93 100% (100%)") != std::string::npos);
+
+    auto const nextRunAttempt = assignAttempt(runs, 0.f, 100.f, 2.f, 1022);
+    CHECK(nextRunAttempt.runIndex == 1 && nextRunAttempt.newBestAttempt);
+    auto const nextRunWithAttempt = buildRecapForRun("Example Level", runs, 1, 0,
+                                                     historicalBest, "manual", 1023);
+    CHECK(formatBestRunForRecap(nextRunWithAttempt.runBestAttempt) == "0% \xE2\x80\x93 100% (100%)");
+    CHECK(formatBestRunForRecap(snapshot.runBestAttempt) == "50% \xE2\x80\x93 100% (50%)");
 
     std::string const firstKey = runCompletionRecapKey("profile", runs[0].id, runs[0].completionCounter);
     std::vector<std::string> claimed;
@@ -355,11 +386,15 @@ static void testRunCompletionRecapsAndDedupe() {
 
     restartRun(runs[0]);
     CHECK(runs[0].attempts == 0 && nearlyEqual(static_cast<float>(runs[0].timePlayed), 0.f));
+    CHECK(!runs[0].bestAttempt.valid()); // only a real run restart clears its run-scoped best
     CHECK(runs[0].completionCounter == 1); // never reuse a completion key after restart
-    CHECK(historicalBest.valid() && nearlyEqual(historicalBest.from, 60.f) && nearlyEqual(historicalBest.to, 80.f));
+    CHECK(historicalBest.valid() && nearlyEqual(historicalBest.from, 0.f) && nearlyEqual(historicalBest.to, 100.f));
     auto const firstAgain = assignAttempt(runs, 0.f, 50.f, 1.f, 1030);
     auto const finalAgain = assignAttempt(runs, 50.f, 100.f, 1.f, 1040);
+    CHECK(firstAgain.newBestAttempt && finalAgain.newBestAttempt);
     CHECK(!isRunCompletionEvent(firstAgain) && isRunCompletionEvent(finalAgain));
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 50.f) && nearlyEqual(runs[0].bestAttempt.to, 100.f));
+    CHECK(nearlyEqual(historicalBest.from, 0.f) && nearlyEqual(historicalBest.to, 100.f));
     CHECK(runs[0].completionCounter == 2);
     std::string const secondKey = runCompletionRecapKey("profile", runs[0].id, runs[0].completionCounter);
     CHECK(secondKey != firstKey);
@@ -403,7 +438,8 @@ static void testStatsAndFormatting() {
     auto text = buildRecapPlainText(recap);
     CHECK(text.find("Session 1: 0% \xE2\x86\x92 40% | Attempts: 3") != std::string::npos);
     CHECK(text.find("Session 2: 40% \xE2\x86\x92 75% | Attempts: 1 (In Progress)") != std::string::npos);
-    CHECK(text.find("Overall Best Run: 60% \xE2\x80\x93 80%") != std::string::npos);
+    CHECK(text.find("Best Run in This Run: 40% \xE2\x80\x93 72.20% (32.20%)") != std::string::npos);
+    CHECK(text.find("Overall Best Run: 60% \xE2\x80\x93 80% (20%)") != std::string::npos);
     CHECK(text.find("Session Start") == std::string::npos);
     CHECK(text.find("Session End") == std::string::npos);
     CHECK(text.find("Session Duration") == std::string::npos);
@@ -413,6 +449,8 @@ static void testStatsAndFormatting() {
     CHECK(payload.find("Session Results") != std::string::npos);
     CHECK(payload.find("Attempts: 3") != std::string::npos);
     CHECK(payload.find("(In Progress)") != std::string::npos);
+    CHECK(payload.find("Best Run in This Run:** 40% \xE2\x80\x93 72.20% (32.20%)") != std::string::npos);
+    CHECK(payload.find("Overall Best Run:** 60% \xE2\x80\x93 80% (20%)") != std::string::npos);
     CHECK(payload.find("60% \xE2\x80\x93 80%") != std::string::npos); // UTF-8 is emitted directly
     CHECK(payload.find("Session Start") == std::string::npos);
     CHECK(payload.find("Session End") == std::string::npos);
@@ -456,6 +494,34 @@ static void testStatsAndFormatting() {
     CHECK(maskWebhookUrl("https://discord.com/api/webhooks/123/secret") == "https://discord.com/api/webhooks/***");
 }
 
+static void testRunScopedBestAttempt() {
+    auto runs = singleRun({{0.f, 50.f, false}, {50.f, 100.f, false}});
+
+    // The run best stores the actual attempt endpoints, even when the best end
+    // extends past the session used for attribution.
+    auto const first = assignAttempt(runs, 10.f, 60.f, 2.f, 100, 0, 0);
+    CHECK(first.runIndex == 0 && first.sessionIndex == 0 && first.newBestAttempt);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 10.f) && nearlyEqual(runs[0].bestAttempt.to, 60.f));
+
+    // Furthest end wins; for an equal end, only a longer attempt replaces it.
+    auto const shorterTie = assignAttempt(runs, 30.f, 60.f, 2.f, 101, 0, 0);
+    CHECK(!shorterTie.newBestAttempt);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 10.f));
+    auto const longerTie = assignAttempt(runs, 0.f, 60.f, 2.f, 102, 0, 0);
+    CHECK(longerTie.newBestAttempt);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 0.f) && nearlyEqual(runs[0].bestAttempt.to, 60.f));
+    auto const higherEnd = assignAttempt(runs, 20.f, 61.f, 2.f, 103, 0, 0);
+    CHECK(higherEnd.newBestAttempt); // higher end beats a longer range
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 20.f) && nearlyEqual(runs[0].bestAttempt.to, 61.f));
+
+    // Assignment geometry may normalize backwards samples for session stats,
+    // but must not swap them into a fabricated best attempt.
+    auto const backwards = assignAttempt(runs, 80.f, 70.f, 2.f, 104, 0, 1);
+    CHECK(backwards.runIndex == 0 && backwards.sessionIndex == 1);
+    CHECK(!backwards.newBestAttempt);
+    CHECK(nearlyEqual(runs[0].bestAttempt.from, 20.f) && nearlyEqual(runs[0].bestAttempt.to, 61.f));
+}
+
 static void testBestRun() {
     BestRun best;
     CHECK(!best.valid());
@@ -487,6 +553,11 @@ static void testBestRun() {
     CHECK(nearlyEqual(bestSingleAttempt.from, 40.f) && nearlyEqual(bestSingleAttempt.to, 80.f));
     CHECK(formatPercent2(82.87f) == "82.87%");
     CHECK(formatPercent2(100.f) == "100.00%");
+
+    BestRun fractional{42.25f, 63.75f};
+    CHECK(formatBestRun(fractional) == "42.25% \xE2\x80\x93 63.75%");
+    CHECK(formatBestRunForRecap(fractional) == "42.25% \xE2\x80\x93 63.75% (21.50%)");
+    CHECK(formatBestRunForRecap({}) == "Not recorded");
 }
 
 static std::string runsToJson(std::vector<Run> const& runs) {
@@ -522,6 +593,7 @@ int main(int argc, char** argv) {
     testRunCompletionAndCursor();
     testRunCompletionRecapsAndDedupe();
     testStatsAndFormatting();
+    testRunScopedBestAttempt();
     testBestRun();
     std::printf("zetkrieg core tests: %d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

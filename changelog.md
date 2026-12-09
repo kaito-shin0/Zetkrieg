@@ -1,3 +1,9 @@
+# v1.1.5
+- **Run-scoped best attempt:** each assigned gameplay attempt contributes its actual start and furthest end to the best stored on that run. Furthest end wins; an equal end prefers the longer percentage-point range.
+- **Independent best statistics:** recaps show **Best Run in This Run** separately from the historical **Overall Best Run**. A genuine run restart resets only the former; session restart and manual completion do not clear or fabricate an attempt.
+- Existing profiles retain their historical Overall Best Run; the new per-run value is populated from attempts recorded after upgrading because legacy session summaries cannot reconstruct one exact attempt.
+- **Clearer Discord ranges:** automatic and manual recaps format both statistics as `start% – end% (distance%)`, with distance calculated as `end − start` percentage points. The selected run snapshot, session labels, and webhook branding remain intact.
+
 # v1.1.4
 - **Reliable automatic completion:** PlayLayer progress is sampled after each gameplay update and compared with the active session's real Start Position target; crossing from below to at/above completes it immediately, even if a frame skips the exact percentage.
 - **Unified manual checklist:** Sessions-tab Mark controls use the same idempotent completion path as automatic detection. Manual provenance persists, completion state saves immediately, and repeated completions do not duplicate toasts or run events.

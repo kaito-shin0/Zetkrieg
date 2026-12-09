@@ -67,6 +67,39 @@ struct Session {
     int completionCounter = 0;
 };
 
+// A best attempt is one indivisible [from, to] progress range. The furthest
+// endpoint wins; equal endpoints prefer the longer range. This type is used
+// both for profile-wide history and for an individual progression run.
+struct BestRun {
+    float from = 0.f;
+    float to = 0.f;
+    bool valid() const { return to > from + EPS; }
+};
+
+inline bool isBetterRun(float from, float to, BestRun const& current) {
+    if (!(std::isfinite(from) && std::isfinite(to))) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
+    // Keep the values from the same attempt; a backwards/invalid range is not
+    // repaired by swapping endpoints, which could invent a better result.
+    if (to <= from + EPS) return false;
+    if (!current.valid()) return true;
+    if (to > current.to + EPS) return true;
+    if (to < current.to - EPS) return false;
+    return (to - from) > (current.to - current.from) + EPS;
+}
+
+// Updates `current` when the attempt is better; returns true when it changed.
+inline bool updateBestRun(BestRun& current, float from, float to) {
+    if (!std::isfinite(from) || !std::isfinite(to)) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
+    if (!isBetterRun(from, to, current)) return false;
+    current.from = from;
+    current.to = to;
+    return true;
+}
+
 // A Run is an ordered list of sessions.
 struct Run {
     std::string id;
@@ -78,6 +111,8 @@ struct Run {
     double timePlayed = 0.0;
     // Monotonic across explicit restarts so completed-run recap IDs stay unique.
     int completionCounter = 0;
+    // Best actual attempt assigned to this run, independent of profile history.
+    BestRun bestAttempt;
     std::vector<Session> sessions;
 };
 
@@ -328,6 +363,7 @@ struct AttemptResult {
     int sessionIndex = -1;
     bool firstPass = false; // session was unchecked before and is checked now
     bool newBest = false;
+    bool newBestAttempt = false; // run-scoped best; may differ from profile history
     std::string reason;
 };
 
@@ -346,6 +382,11 @@ inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float en
     }
     start = std::clamp(start, 0.f, 100.f);
     end = std::clamp(end, 0.f, 100.f);
+    // Preserve the attempt's actual endpoints for run-best comparison. The
+    // session assignment geometry below may normalize a backwards sample, but
+    // a best attempt must never be fabricated by swapping its start and end.
+    float const actualStart = start;
+    float const actualEnd = end;
     if (end < start) std::swap(start, end);
 
     AttemptWindow const w{start, end};
@@ -404,6 +445,7 @@ inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float en
     res.runIndex = runIdx;
     res.sessionIndex = sessionIdx;
     res.reason = rule;
+    res.newBestAttempt = updateBestRun(run.bestAttempt, actualStart, actualEnd);
 
     // Count this gameplay attempt exactly once at the run level and once in
     // the one session selected by the existing or frozen Start Position rule.
@@ -592,43 +634,10 @@ inline void restartRun(Run& r) {
     r.checked = false;
     r.attempts = 0;
     r.timePlayed = 0.0;
+    r.bestAttempt = {};
     // completionCounter deliberately remains monotonic: a restarted run is a
     // new completion event and must not reuse an earlier Discord dedupe key.
     for (auto& s : r.sessions) restartSession(s);
-}
-
-// ---------------------------------------------------------------------------
-// Best run (profile wide): the attempt that reached the furthest percentage.
-// Ties on the end percentage are broken by the longer range (smaller start).
-// ---------------------------------------------------------------------------
-struct BestRun {
-    float from = 0.f;
-    float to = 0.f;
-    bool valid() const { return to > from + EPS; }
-};
-
-inline bool isBetterRun(float from, float to, BestRun const& current) {
-    if (!(std::isfinite(from) && std::isfinite(to))) return false;
-    from = std::clamp(from, 0.f, 100.f);
-    to = std::clamp(to, 0.f, 100.f);
-    // Keep the values from the same attempt; a backwards/invalid range is not
-    // repaired by swapping endpoints, which could invent a better result.
-    if (to <= from + EPS) return false;
-    if (!current.valid()) return true;
-    if (to > current.to + EPS) return true;
-    if (to < current.to - EPS) return false;
-    return (to - from) > (current.to - current.from) + EPS;
-}
-
-// Updates `current` when the attempt is better; returns true when it changed.
-inline bool updateBestRun(BestRun& current, float from, float to) {
-    if (!std::isfinite(from) || !std::isfinite(to)) return false;
-    from = std::clamp(from, 0.f, 100.f);
-    to = std::clamp(to, 0.f, 100.f);
-    if (!isBetterRun(from, to, current)) return false;
-    current.from = from;
-    current.to = to;
-    return true;
 }
 
 inline std::string formatPercent2(float v) {

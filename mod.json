@@ -8,7 +8,7 @@
   },
   "id": "kaito.zetkrieg",
   "name": "Zetkrieg",
-  "version": "v1.1.4",
+  "version": "v1.1.5",
   "developer": "KaitoShin0",
   "description": "Blitzkrieg-style run tracker with reliable session completion, manual checks, Auto Jump, and Discord recaps",
   "tags": [

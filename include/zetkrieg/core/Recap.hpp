@@ -41,6 +41,7 @@ struct RunRecap {
     // Kept as explicit run-scoped fields for the Discord embed's detail fields.
     int runAttempts = 0;
     double runPlaytime = 0.0;
+    BestRun runBestAttempt; // best single attempt assigned to this run
     BestRun overallBestRun; // profile-wide best single-attempt [from, to]
     bool runCompleted = false;
     // Current (cursor or just-completed) session.
@@ -73,6 +74,7 @@ inline RunRecap buildRecapForRun(std::string levelName, std::vector<Run> const& 
 
     Run const& run = runs[static_cast<std::size_t>(runIndex)];
     r.runNumber = run.number;
+    r.runBestAttempt = run.bestAttempt;
     r.runCompleted = isRunDeepChecked(run);
     auto const totals = runTotals(run);
     r.totalAttempts = r.runAttempts = totals.attempts;
@@ -230,6 +232,14 @@ inline std::string formatBestRun(BestRun const& best) {
     return formatPercent(best.from) + " \xE2\x80\x93 " + formatPercent(best.to);
 }
 
+inline std::string formatBestRunForRecap(BestRun const& best) {
+    if (!best.valid()) return "Not recorded";
+    // The distance is percentage-point subtraction, not a relative increase
+    // and not the absolute end percentage.
+    float const distance = best.to - best.from;
+    return formatBestRun(best) + " (" + formatPercent(distance) + ")";
+}
+
 inline std::string buildRecapPlainText(RunRecap const& r) {
     std::string t;
     t += "ZETKRIEG RUN SUMMARY\n";
@@ -238,7 +248,8 @@ inline std::string buildRecapPlainText(RunRecap const& r) {
     t += "Completed Sessions: " + std::to_string(r.completedSessions) + " / " + std::to_string(r.totalSessions) + "\n";
     t += "Total Attempts: " + std::to_string(r.totalAttempts) + "\n";
     t += "Total Playtime: " + formatDuration(r.totalPlaytime) + "\n";
-    t += "Overall Best Run: " + formatBestRun(r.overallBestRun) + "\n";
+    t += "Best Run in This Run: " + formatBestRunForRecap(r.runBestAttempt) + "\n";
+    t += "Overall Best Run: " + formatBestRunForRecap(r.overallBestRun) + "\n";
     t += "Session Results:\n" + buildSessionLines(r) + "\n";
     if (r.trigger == "manual") {
         t += "Current Session: " + std::to_string(r.currentSessionNumber) + ", " +
@@ -310,7 +321,8 @@ inline std::string buildDiscordPayloadJson(RunRecap const& r) {
                    std::to_string(r.totalSessions) + "\n";
     description += "\xF0\x9F\x94\x84 **Total Attempts:** " + std::to_string(r.totalAttempts) + "\n";
     description += "\xE2\x8F\xB1\xEF\xB8\x8F **Total Playtime:** " + formatDuration(r.totalPlaytime) + "\n";
-    description += "\xF0\x9F\x8F\x86 **Overall Best Run:** " + formatBestRun(r.overallBestRun);
+    description += "\xF0\x9F\x8E\xAF **Best Run in This Run:** " + formatBestRunForRecap(r.runBestAttempt) + "\n";
+    description += "\xF0\x9F\x8F\x86 **Overall Best Run:** " + formatBestRunForRecap(r.overallBestRun);
 
     std::vector<DiscordEmbedField> fields;
     if (r.trigger == "manual") {

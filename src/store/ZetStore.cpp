@@ -83,6 +83,8 @@ matjson::Value runToJson(core::Run const& r) {
     o["attempts"] = static_cast<double>(r.attempts);
     o["timePlayed"] = r.timePlayed;
     o["completionCounter"] = static_cast<double>(r.completionCounter);
+    o["bestAttemptFrom"] = r.bestAttempt.from;
+    o["bestAttemptTo"] = r.bestAttempt.to;
     matjson::Value sessions = matjson::Value::array();
     for (auto const& s : r.sessions) sessions.push(sessionToJson(s));
     o["sessions"] = sessions;
@@ -95,6 +97,8 @@ core::Run runFromJson(matjson::Value const& v) {
     r.number = static_cast<int>(numOr(v, "number", 0));
     r.checked = boolOr(v, "checked", false);
     r.completionCounter = static_cast<int>(numOr(v, "completionCounter", 0));
+    r.bestAttempt.from = static_cast<float>(numOr(v, "bestAttemptFrom", 0));
+    r.bestAttempt.to = static_cast<float>(numOr(v, "bestAttemptTo", 0));
     bool const hasRunTotals = v.contains("attempts") && v.contains("timePlayed");
     r.attempts = static_cast<int>(numOr(v, "attempts", 0));
     r.timePlayed = numOr(v, "timePlayed", 0.0);
@@ -333,9 +337,10 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     rec.cursorAfter = cursor;
     rec.cursorMoved = cursor != rec.cursorBefore;
     profile.cursor = cursor;
-    // New bests and newly completed runs are rare and must survive a restart;
-    // ordinary attempt updates remain throttled to avoid Android storage churn.
-    touch(profile, rec.newBestRun || rec.result.outcome == core::AttemptOutcome::RunCompleted);
+    // New profile-wide or run-scoped bests, and newly completed runs, must
+    // survive a restart; ordinary attempt updates remain throttled.
+    touch(profile, rec.newBestRun || rec.result.newBestAttempt ||
+                       rec.result.outcome == core::AttemptOutcome::RunCompleted);
     notifyChanged();
     return rec;
 }

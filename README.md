@@ -1,17 +1,25 @@
 # Zetkrieg
 
-**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.4
+**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.5
 
 **Zetkrieg** is a Geometry Dash [Geode](https://geode-sdk.org) mod that recreates the
 [Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg) practice-tracker workflow and adds:
 
 1. **Reliable session completion** – frame-by-frame target crossing plus a per-session manual checklist for missed events.
 2. **Run & session management** – explicit current run / session cursor, restart run / restart session, automatic session jumping.
-3. **Discord run recaps** – automatic completion reports with session-level attempts and the profile-wide best attempt range.
+3. **Discord run recaps** – automatic and manual reports with session attempts, the selected run's best attempt, and the profile-wide overall best, each with percentage-point distance.
 4. **GitHub Actions compilation** – a downloadable `.geode` file without a local toolchain.
 
 Targets **Geode 6.1.0 / Geometry Dash 2.2091**. **Android 64-bit (arm64-v8a) is the primary platform**;
 Windows, macOS, iOS and Android 32-bit are built as well.
+
+## v1.1.5 (run-scoped best attempts and clearer recaps)
+
+- Every assigned gameplay attempt updates a best attempt stored on its specific run. The attempt's actual start and furthest end stay together; a farther end wins, with a longer range as the tie-breaker.
+- **Best Run in This Run** is separate from the persistent profile-wide **Overall Best Run**. Restarting a run clears only its run-scoped best; restarting a session or manually checking a session does not create an attempt or erase it.
+- Existing v1.1.4 profiles keep their historical overall best. Their per-run best starts as **Not recorded** and fills from newly assigned attempts, because older session summaries cannot reliably reconstruct one exact attempt.
+- Automatic completion recaps and manual recaps now show both best-attempt ranges, each formatted as `start% – end% (distance%)`. Distance is `end − start` percentage points.
+- Existing frame-crossing session completion, one-time success notifications, run snapshots, manual-completion labels, and webhook branding are retained.
 
 ## v1.1.4 (reliable session completion and recap controls)
 
@@ -153,7 +161,7 @@ pause menu and end screen.
 1. Open **Actions → Build Zetkrieg → Run workflow** (pushes and pull requests also run CI).
 2. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
 3. Download **`zetkrieg-android64`** for the Android-first package. The separate **`zetkrieg-geode`** artifact contains the platforms that built.
-4. A version tag matching `mod.json` (for example `v1.1.4`) creates a Release only after every platform job succeeds.
+4. A version tag matching `mod.json` (for example `v1.1.5`) creates a Release only after every platform job succeeds.
 
 The workflow uses the official `geode-sdk/build-geode-mod` action, selects Geode SDK from `mod.json`, explicitly builds target `Android64` with the Android NDK's `arm64-v8a` ABI, and uploads the verified `.geode` file as `kaito.zetkrieg.geode`.
 
@@ -197,7 +205,7 @@ src/net/DiscordRecap.*        webhook sending
 src/ui/ZetkriegPopup.*        main popup (Run / Sessions / Auto Jump / Discord / Profile)
 src/ui/ProgressionBar.hpp
 src/utils/                    LevelKey.hpp, StartPositions.hpp
-tests/core_tests.cpp          115 checks for the core
+tests/core_tests.cpp          270 checks for the core
 resources/zk-logo.png         button sprite
 .github/workflows/build.yml   CI / release
 ```
