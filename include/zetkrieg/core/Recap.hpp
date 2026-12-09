@@ -21,92 +21,124 @@ struct SessionRecap {
     float to = 0.f;
     bool checked = false;
     bool consider = true;
-    float bestPercent = 0.f; // % of the session covered by the best attempt
+    bool completedManually = false;
+    // For completed sessions this is attemptsToComplete; for open sessions it
+    // is the current session-specific attempt count.
     int attempts = 0;
     double timePlayed = 0.0;
 };
 
 struct RunRecap {
     std::string levelName;
-    std::string trigger; // "session", "run", "manual"
+    std::string trigger; // "run" or "manual"
     int runNumber = 0;
     int totalRuns = 0;
     int completedSessions = 0;
     int totalSessions = 0;
+    // Total attempts/time for the selected run (not the whole profile).
+    int totalAttempts = 0;
+    double totalPlaytime = 0.0;
+    // Kept as explicit run-scoped fields for the Discord embed's detail fields.
     int runAttempts = 0;
     double runPlaytime = 0.0;
-    int totalAttempts = 0;    // whole profile
-    double totalPlaytime = 0.0; // whole profile
-    float overallBestRun = 0.f; // best attempt that started at 0%
-    // Current (cursor) session
+    BestRun runBestAttempt; // best single attempt assigned to this run
+    BestRun overallBestRun; // profile-wide best single-attempt [from, to]
+    bool runCompleted = false;
+    // Current (cursor or just-completed) session.
     int currentSessionNumber = 0;
     float currentFrom = 0.f;
     float currentTo = 0.f;
-    std::time_t sessionStart = 0;
-    std::time_t sessionEnd = 0; // 0 while the session is still open
-    double sessionDuration = 0.0;
+    int currentSessionAttempts = 0;
     std::time_t generatedAt = 0;
     std::vector<SessionRecap> sessions;
 };
 
-inline RunRecap buildRecap(std::string levelName, std::vector<Run> const& runs, Cursor cursor,
-                           float overallBestRun, std::string trigger, std::time_t now) {
+inline int recapAttemptsFor(Session const& session) {
+    if (session.checked && session.attemptsToComplete > 0) return session.attemptsToComplete;
+    return std::max(0, session.attempts);
+}
+
+// Builds a snapshot for an explicitly selected run. This is important for the
+// completion callback: the profile cursor may already have advanced to the
+// next run by the time the Discord request is constructed.
+inline RunRecap buildRecapForRun(std::string levelName, std::vector<Run> const& runs, int runIndex,
+                                 int currentSessionIndex, BestRun overallBestRun,
+                                 std::string trigger, std::time_t now) {
     RunRecap r;
     r.levelName = std::move(levelName);
     r.trigger = std::move(trigger);
     r.generatedAt = now;
     r.overallBestRun = overallBestRun;
+    r.totalRuns = computeMeta(runs).totalRuns;
+    if (runIndex < 0 || static_cast<std::size_t>(runIndex) >= runs.size()) return r;
 
-    auto const meta = computeMeta(runs);
-    r.totalRuns = meta.totalRuns;
-
-    if (!cursorExists(runs, cursor)) {
-        if (runs.empty()) return r;
-        cursor = defaultCursor(runs, Direction::Forward);
-        if (!cursorExists(runs, cursor)) return r;
-    }
-    Run const& run = runs[static_cast<std::size_t>(cursor.runIndex)];
+    Run const& run = runs[static_cast<std::size_t>(runIndex)];
     r.runNumber = run.number;
+    r.runBestAttempt = run.bestAttempt;
+    r.runCompleted = isRunDeepChecked(run);
+    auto const totals = runTotals(run);
+    r.totalAttempts = r.runAttempts = totals.attempts;
+    r.totalPlaytime = r.runPlaytime = totals.timePlayed;
 
-    auto const totals = profileTotals(runs);
-    r.totalAttempts = totals.attempts;
-    r.totalPlaytime = totals.timePlayed;
-    auto const rt = runTotals(run);
-    r.runAttempts = rt.attempts;
-    r.runPlaytime = rt.timePlayed;
-
-    int number = 0;
     for (std::size_t i = 0; i < run.sessions.size(); ++i) {
-        Session const& s = run.sessions[i];
-        SessionRecap sr;
-        sr.number = static_cast<int>(i) + 1;
-        sr.from = s.from;
-        sr.to = s.to;
-        sr.checked = s.checked;
-        sr.consider = s.consider;
-        sr.bestPercent = sessionBestPercent(s);
-        sr.attempts = s.attempts;
-        sr.timePlayed = s.timePlayed;
-        if (s.consider) {
+        Session const& session = run.sessions[i];
+        SessionRecap recap;
+        recap.number = static_cast<int>(i) + 1;
+        recap.from = session.from;
+        recap.to = session.to;
+        recap.checked = session.checked;
+        recap.consider = session.consider;
+        recap.completedManually = session.completedManually;
+        recap.attempts = recapAttemptsFor(session);
+        recap.timePlayed = session.timePlayed;
+        if (session.consider) {
             r.totalSessions++;
-            if (s.checked) r.completedSessions++;
+            if (session.checked) r.completedSessions++;
         }
-        r.sessions.push_back(sr);
-        (void)number;
+        r.sessions.push_back(recap);
     }
 
-    Session const& cur = run.sessions[static_cast<std::size_t>(cursor.sessionIndex)];
-    r.currentSessionNumber = cursor.sessionIndex + 1;
-    r.currentFrom = cur.from;
-    r.currentTo = cur.to;
-    r.sessionStart = cur.startedAt;
-    r.sessionEnd = cur.completedAt;
-    if (cur.startedAt > 0) {
-        std::time_t const endRef = cur.completedAt > 0 ? cur.completedAt : now;
-        r.sessionDuration = std::difftime(endRef, cur.startedAt);
-        if (r.sessionDuration < 0) r.sessionDuration = 0;
-    }
+    if (run.sessions.empty()) return r;
+    if (currentSessionIndex < 0 || static_cast<std::size_t>(currentSessionIndex) >= run.sessions.size())
+        currentSessionIndex = entrySessionIndex(run, Direction::Forward);
+    if (currentSessionIndex < 0) return r;
+
+    Session const& current = run.sessions[static_cast<std::size_t>(currentSessionIndex)];
+    r.currentSessionNumber = currentSessionIndex + 1;
+    r.currentFrom = current.from;
+    r.currentTo = current.to;
+    r.currentSessionAttempts = std::max(0, current.attempts);
     return r;
+}
+
+inline RunRecap buildRecap(std::string levelName, std::vector<Run> const& runs, Cursor cursor,
+                           BestRun overallBestRun, std::string trigger, std::time_t now) {
+    if (!cursorExists(runs, cursor)) {
+        if (runs.empty()) return {};
+        cursor = defaultCursor(runs, Direction::Forward);
+        if (!cursorExists(runs, cursor)) return {};
+    }
+    return buildRecapForRun(std::move(levelName), runs, cursor.runIndex, cursor.sessionIndex,
+                            overallBestRun, std::move(trigger), now);
+}
+
+inline bool isRunCompletionEvent(AttemptResult const& result) {
+    return result.outcome == AttemptOutcome::RunCompleted;
+}
+
+inline std::string runCompletionRecapKey(std::string_view profileId, std::string_view runId,
+                                         int completionCounter) {
+    return "auto-run-v2:" + std::string(profileId) + ":" + std::string(runId) + ":" +
+           std::to_string(completionCounter);
+}
+
+inline bool claimRecapKey(std::vector<std::string>& recentKeys, std::string const& key,
+                          std::size_t maxEntries = 64) {
+    if (std::find(recentKeys.begin(), recentKeys.end(), key) != recentKeys.end()) return false;
+    recentKeys.push_back(key);
+    if (recentKeys.size() > maxEntries)
+        recentKeys.erase(recentKeys.begin(), recentKeys.begin() + (recentKeys.size() - maxEntries));
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,19 +184,6 @@ inline std::string formatTimestampUtc(std::time_t t) {
     return buf;
 }
 
-inline std::string formatClockUtc(std::time_t t) {
-    if (t <= 0) return "-";
-    std::tm tmv{};
-#if defined(_WIN32)
-    gmtime_s(&tmv, &t);
-#else
-    gmtime_r(&t, &tmv);
-#endif
-    char buf[32];
-    std::strftime(buf, sizeof(buf), "%H:%M:%S UTC", &tmv);
-    return buf;
-}
-
 // Truncates UTF-8 safely (does not cut inside a multi-byte sequence).
 inline std::string truncateUtf8(std::string s, std::size_t maxBytes) {
     if (s.size() <= maxBytes) return s;
@@ -174,70 +193,189 @@ inline std::string truncateUtf8(std::string s, std::size_t maxBytes) {
     return s;
 }
 
-// Session list in the embed description (Discord limit: 4096 chars).
+inline std::string truncateUtf8WithEllipsis(std::string s, std::size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    if (maxBytes <= 3) return truncateUtf8(std::move(s), maxBytes);
+    s = truncateUtf8(std::move(s), maxBytes - 3);
+    s += "...";
+    return s;
+}
+
+inline std::vector<std::string> buildSessionLineList(RunRecap const& r) {
+    std::vector<std::string> lines;
+    for (auto const& session : r.sessions) {
+        if (!session.consider) continue;
+        std::string line = "\xE2\x80\xA2 Session " + std::to_string(session.number) + ": " +
+                           formatPercent(session.from) + " \xE2\x86\x92 " + formatPercent(session.to) +
+                           " | Attempts: " + std::to_string(std::max(0, session.attempts));
+        if (session.checked) {
+            line += session.completedManually ? " | Manual \xE2\x9C\x93" : " \xE2\x9C\x93";
+        } else {
+            line += " (In Progress)";
+        }
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
 inline std::string buildSessionLines(RunRecap const& r) {
     std::string lines;
-    int hidden = 0;
-    for (auto const& s : r.sessions) {
-        if (!s.consider) continue;
-        std::string line = "- Session " + std::to_string(s.number) + ": " + formatPercent(s.from) + " \xE2\x86\x92 " +
-                           formatPercent(s.to) + " | Best: " + formatPercent(s.bestPercent);
-        if (s.checked) line += " \xE2\x9C\x85";
-        line += "\n";
-        if (lines.size() + line.size() > 3600) {
-            hidden++;
-            continue;
-        }
+    for (auto const& line : buildSessionLineList(r)) {
+        if (!lines.empty()) lines += "\n";
         lines += line;
     }
-    if (hidden > 0) lines += "... and " + std::to_string(hidden) + " more sessions\n";
     return lines;
+}
+
+inline std::string formatBestRun(BestRun const& best) {
+    if (!best.valid()) return "Not recorded";
+    return formatPercent(best.from) + " \xE2\x80\x93 " + formatPercent(best.to);
+}
+
+inline std::string formatBestRunForRecap(BestRun const& best) {
+    if (!best.valid()) return "Not recorded";
+    // The distance is percentage-point subtraction, not a relative increase
+    // and not the absolute end percentage.
+    float const distance = best.to - best.from;
+    return formatBestRun(best) + " (" + formatPercent(distance) + ")";
 }
 
 inline std::string buildRecapPlainText(RunRecap const& r) {
     std::string t;
-    t += "ZETKRIEG RUN RECAP\n";
+    t += "ZETKRIEG RUN SUMMARY\n";
     t += "Level: " + r.levelName + "\n";
-    t += "Run: " + std::to_string(r.runNumber) + "/" + std::to_string(r.totalRuns) + "\n";
-    t += "Completed Sessions: " + std::to_string(r.completedSessions) + "/" + std::to_string(r.totalSessions) + "\n";
+    t += "Run: " + std::to_string(r.runNumber) + " / " + std::to_string(r.totalRuns) + "\n";
+    t += "Completed Sessions: " + std::to_string(r.completedSessions) + " / " + std::to_string(r.totalSessions) + "\n";
     t += "Total Attempts: " + std::to_string(r.totalAttempts) + "\n";
     t += "Total Playtime: " + formatDuration(r.totalPlaytime) + "\n";
-    t += "Overall Best Run: " + formatPercent(r.overallBestRun) + "\n";
-    t += "Session Results:\n" + buildSessionLines(r);
+    t += "Best Run in This Run: " + formatBestRunForRecap(r.runBestAttempt) + "\n";
+    t += "Overall Best Run: " + formatBestRunForRecap(r.overallBestRun) + "\n";
+    t += "Session Results:\n" + buildSessionLines(r) + "\n";
+    if (r.trigger == "manual") {
+        t += "Current Session: " + std::to_string(r.currentSessionNumber) + ", " +
+             formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) + " | Attempts: " +
+             std::to_string(r.currentSessionAttempts) + "\n";
+    }
+    t += "Run Attempts: " + std::to_string(r.runAttempts) + "\n";
+    t += "Run Playtime: " + formatDuration(r.runPlaytime) + "\n";
+    t += "Current Run Status\nRun Completed: ";
+    t += r.runCompleted ? "\xE2\x9C\x85\n" : "No (In Progress)\n";
     return t;
 }
 
-// Builds the full Discord webhook body (JSON) using embeds.
+struct DiscordEmbedField {
+    std::string name;
+    std::string value;
+    bool inlineField = false;
+};
+
+inline std::vector<DiscordEmbedField> packSessionFields(std::vector<std::string> const& lines,
+                                                        std::size_t includedCount) {
+    std::vector<std::string> chunks;
+    for (std::size_t i = 0; i < includedCount; ++i) {
+        auto const& line = lines[i];
+        if (chunks.empty() || chunks.back().size() + 1 + line.size() > 1024) chunks.emplace_back(line);
+        else chunks.back() += "\n" + line;
+    }
+    if (includedCount < lines.size()) {
+        std::string const notice = "\xE2\x80\xA6 " + std::to_string(lines.size() - includedCount) +
+                                   " additional session(s) omitted because of Discord's embed size limit.";
+        if (chunks.empty() || chunks.back().size() + 1 + notice.size() > 1024) chunks.push_back(notice);
+        else chunks.back() += "\n" + notice;
+    }
+
+    std::vector<DiscordEmbedField> fields;
+    fields.reserve(chunks.size());
+    for (std::size_t i = 0; i < chunks.size(); ++i) {
+        std::string name = i == 0 ? "Session Results" : "Session Results (" + std::to_string(i + 1) + ")";
+        fields.push_back({std::move(name), std::move(chunks[i]), false});
+    }
+    return fields;
+}
+
+inline bool discordEmbedFits(std::string const& title, std::string const& description,
+                             std::string const& footer, std::vector<DiscordEmbedField> const& fields) {
+    if (description.size() > 4096 || fields.size() > 25) return false;
+    std::size_t total = title.size() + description.size() + footer.size();
+    for (auto const& field : fields) {
+        if (field.name.size() > 256 || field.value.empty() || field.value.size() > 1024) return false;
+        total += field.name.size() + field.value.size();
+    }
+    return total <= 6000;
+}
+
+// Builds one Discord message. Session lines are packed on line boundaries into
+// fields; if the API's hard embed limits are reached, the payload names the
+// number omitted instead of silently cutting a line or UTF-8 character.
 inline std::string buildDiscordPayloadJson(RunRecap const& r) {
-    std::string const title = r.trigger == "run" ? "\xF0\x9F\x8F\x81 ZETKRIEG RUN COMPLETED"
-                                                 : "\xF0\x9F\x8E\xAE ZETKRIEG RUN RECAP";
+    std::string const title = r.trigger == "run" ? "\xF0\x9F\x8F\x81 ZETKRIEG RUN SUMMARY"
+                                                 : "\xF0\x9F\x8E\xae ZETKRIEG RUN RECAP";
     int const color = r.trigger == "run" ? 0x57F287 : 0xFF0052;
+    std::string const levelName = truncateUtf8WithEllipsis(r.levelName, 256);
+    std::string const footer = "Zetkrieg \xE2\x80\xA2 kaito.zetkrieg \xE2\x80\xA2 trigger: " + r.trigger;
 
     std::string description;
-    description += "\xF0\x9F\x93\x8C **Level:** " + r.levelName + "\n";
+    description += "\xF0\x9F\x93\x8C **Level:** " + levelName + "\n";
     description += "\xF0\x9F\x8F\x81 **Run:** " + std::to_string(r.runNumber) + " / " + std::to_string(r.totalRuns) + "\n";
     description += "\xF0\x9F\x93\x8A **Completed Sessions:** " + std::to_string(r.completedSessions) + " / " +
                    std::to_string(r.totalSessions) + "\n";
-    description += "\xF0\x9F\x94\x81 **Total Attempts:** " + std::to_string(r.totalAttempts) + "\n";
+    description += "\xF0\x9F\x94\x84 **Total Attempts:** " + std::to_string(r.totalAttempts) + "\n";
     description += "\xE2\x8F\xB1\xEF\xB8\x8F **Total Playtime:** " + formatDuration(r.totalPlaytime) + "\n";
-    description += "\xF0\x9F\x8F\x86 **Overall Best Run:** " + formatPercent(r.overallBestRun) + "\n\n";
-    description += "**Session Results:**\n" + buildSessionLines(r);
-    description = truncateUtf8(description, 4000);
+    description += "\xF0\x9F\x8E\xAF **Best Run in This Run:** " + formatBestRunForRecap(r.runBestAttempt) + "\n";
+    description += "\xF0\x9F\x8F\x86 **Overall Best Run:** " + formatBestRunForRecap(r.overallBestRun);
 
-    std::string fields;
-    auto addField = [&](std::string const& name, std::string const& value, bool inlineField) {
-        if (!fields.empty()) fields += ",";
-        fields += "{\"name\":" + jsonString(name) + ",\"value\":" + jsonString(truncateUtf8(value, 1000)) +
-                  ",\"inline\":" + (inlineField ? "true" : "false") + "}";
-    };
-    std::string const current = "Session " + std::to_string(r.currentSessionNumber) + ": " + formatPercent(r.currentFrom) +
-                                " \xE2\x86\x92 " + formatPercent(r.currentTo);
-    addField("Current Session", current, false);
-    addField("Session Start", formatClockUtc(r.sessionStart), true);
-    addField("Session End", r.sessionEnd > 0 ? formatClockUtc(r.sessionEnd) : "In progress", true);
-    addField("Session Duration", formatDuration(r.sessionDuration), true);
-    addField("Run Attempts", std::to_string(r.runAttempts), true);
-    addField("Run Playtime", formatDuration(r.runPlaytime), true);
+    std::vector<DiscordEmbedField> fields;
+    if (r.trigger == "manual") {
+        std::string const current = r.currentSessionNumber > 0
+                                        ? "Session " + std::to_string(r.currentSessionNumber) + ": " +
+                                              formatPercent(r.currentFrom) + " \xE2\x86\x92 " + formatPercent(r.currentTo) +
+                                              " | Attempts: " + std::to_string(std::max(0, r.currentSessionAttempts))
+                                        : "No current session";
+        fields.push_back({"Current Session", current, false});
+    }
+    fields.push_back({"Current Run Status", r.runCompleted ? "Run Completed: \xE2\x9C\x85" : "Run In Progress: \xE2\x8F\xB3", false});
+    fields.push_back({"Run Attempts", std::to_string(r.runAttempts), true});
+    fields.push_back({"Run Playtime", formatDuration(r.runPlaytime), true});
+
+    auto const sessionLines = buildSessionLineList(r);
+    std::size_t low = 0;
+    std::size_t high = sessionLines.size();
+    std::vector<DiscordEmbedField> bestSessionFields;
+    // The number of included whole lines is monotonic with the required space.
+    // Test the all-sessions case first, then find the largest fitting prefix.
+    auto candidateFields = packSessionFields(sessionLines, high);
+    auto allFields = fields;
+    allFields.insert(allFields.end(), candidateFields.begin(), candidateFields.end());
+    if (discordEmbedFits(title, description, footer, allFields)) {
+        bestSessionFields = std::move(candidateFields);
+        low = high;
+    } else {
+        while (low < high) {
+            std::size_t const mid = low + (high - low + 1) / 2;
+            auto candidate = packSessionFields(sessionLines, mid);
+            auto combined = fields;
+            combined.insert(combined.end(), candidate.begin(), candidate.end());
+            if (discordEmbedFits(title, description, footer, combined)) {
+                low = mid;
+                bestSessionFields = std::move(candidate);
+            } else {
+                high = mid - 1;
+            }
+        }
+        if (low == 0 && bestSessionFields.empty()) bestSessionFields = packSessionFields(sessionLines, 0);
+    }
+    // Keep the session results immediately after the run summary, before the
+    // compact Current Session / Status / Run totals details.
+    std::vector<DiscordEmbedField> orderedFields = std::move(bestSessionFields);
+    orderedFields.insert(orderedFields.end(), fields.begin(), fields.end());
+    fields = std::move(orderedFields);
+
+    std::string fieldsJson;
+    for (auto const& field : fields) {
+        if (!fieldsJson.empty()) fieldsJson += ",";
+        fieldsJson += "{\"name\":" + jsonString(field.name) + ",\"value\":" + jsonString(field.value) +
+                      ",\"inline\":" + (field.inlineField ? "true" : "false") + "}";
+    }
 
     std::string json = "{";
     json += "\"username\":\"Zetkrieg\",";
@@ -245,8 +383,8 @@ inline std::string buildDiscordPayloadJson(RunRecap const& r) {
     json += "\"title\":" + jsonString(title) + ",";
     json += "\"color\":" + std::to_string(color) + ",";
     json += "\"description\":" + jsonString(description) + ",";
-    json += "\"fields\":[" + fields + "],";
-    json += "\"footer\":{\"text\":" + jsonString("Zetkrieg \xE2\x80\xA2 kaito.zetkrieg \xE2\x80\xA2 trigger: " + r.trigger) + "}";
+    json += "\"fields\":[" + fieldsJson + "],";
+    json += "\"footer\":{\"text\":" + jsonString(footer) + "}";
     if (r.generatedAt > 0) json += ",\"timestamp\":" + jsonString(formatTimestampUtc(r.generatedAt));
     json += "}]}";
     return json;

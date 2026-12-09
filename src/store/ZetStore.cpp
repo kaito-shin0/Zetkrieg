@@ -1,6 +1,8 @@
 #include "ZetStore.hpp"
 #include "../utils/LevelKey.hpp"
 
+#include <zetkrieg/core/Recap.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -42,6 +44,7 @@ matjson::Value sessionToJson(core::Session const& s) {
     o["bestRunTo"] = s.bestRunTo;
     o["checked"] = s.checked;
     o["consider"] = s.consider;
+    o["completedManually"] = s.completedManually;
     o["attempts"] = static_cast<double>(s.attempts);
     o["timePlayed"] = s.timePlayed;
     o["startedAt"] = static_cast<double>(s.startedAt);
@@ -62,6 +65,7 @@ core::Session sessionFromJson(matjson::Value const& v) {
     s.bestRunTo = static_cast<float>(numOr(v, "bestRunTo", 0));
     s.checked = boolOr(v, "checked", false);
     s.consider = boolOr(v, "consider", true);
+    s.completedManually = boolOr(v, "completedManually", false);
     s.attempts = static_cast<int>(numOr(v, "attempts", 0));
     s.timePlayed = static_cast<float>(numOr(v, "timePlayed", 0));
     s.startedAt = static_cast<std::time_t>(numOr(v, "startedAt", 0));
@@ -76,7 +80,11 @@ matjson::Value runToJson(core::Run const& r) {
     o["id"] = r.id;
     o["number"] = static_cast<double>(r.number);
     o["checked"] = r.checked;
+    o["attempts"] = static_cast<double>(r.attempts);
+    o["timePlayed"] = r.timePlayed;
     o["completionCounter"] = static_cast<double>(r.completionCounter);
+    o["bestAttemptFrom"] = r.bestAttempt.from;
+    o["bestAttemptTo"] = r.bestAttempt.to;
     matjson::Value sessions = matjson::Value::array();
     for (auto const& s : r.sessions) sessions.push(sessionToJson(s));
     o["sessions"] = sessions;
@@ -89,9 +97,24 @@ core::Run runFromJson(matjson::Value const& v) {
     r.number = static_cast<int>(numOr(v, "number", 0));
     r.checked = boolOr(v, "checked", false);
     r.completionCounter = static_cast<int>(numOr(v, "completionCounter", 0));
+    r.bestAttempt.from = static_cast<float>(numOr(v, "bestAttemptFrom", 0));
+    r.bestAttempt.to = static_cast<float>(numOr(v, "bestAttemptTo", 0));
+    bool const hasRunTotals = v.contains("attempts") && v.contains("timePlayed");
+    r.attempts = static_cast<int>(numOr(v, "attempts", 0));
+    r.timePlayed = numOr(v, "timePlayed", 0.0);
     if (v.contains("sessions")) {
         if (auto arr = v["sessions"].asArray(); arr.isOk()) {
             for (auto const& s : arr.unwrap()) r.sessions.push_back(sessionFromJson(s));
+        }
+    }
+    // Migrate older profiles whose run totals were derived from their session
+    // counters. New writes store run totals independently.
+    if (!hasRunTotals) {
+        r.attempts = 0;
+        r.timePlayed = 0.0;
+        for (auto const& session : r.sessions) {
+            r.attempts += session.attempts;
+            r.timePlayed += session.timePlayed;
         }
     }
     return r;
@@ -278,12 +301,19 @@ void ZetStore::removeProfile(std::string const& key) {
     notifyChanged();
 }
 
-AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now) {
+AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now,
+                                      int trackedRunIndex, int trackedSessionIndex, bool completedDuringAttempt) {
     AttemptRecord rec;
     rec.cursorBefore = cursorOf(profile);
-    rec.result = core::assignAttempt(profile.runs, start, end, timePlayed, now);
+    rec.result = core::assignAttempt(profile.runs, start, end, timePlayed, now, trackedRunIndex, trackedSessionIndex,
+                                     completedDuringAttempt);
 
-    if (start <= core::EPS) profile.bestFromZero = std::max(profile.bestFromZero, std::clamp(end, 0.f, 100.f));
+    if (std::isfinite(start) && std::isfinite(end)) {
+        float const safeStart = std::clamp(start, 0.f, 100.f);
+        float const safeEnd = std::clamp(end, 0.f, 100.f);
+        if (safeStart <= core::EPS && safeEnd >= safeStart)
+            profile.bestFromZero = std::max(profile.bestFromZero, safeEnd);
+    }
     rec.newBestRun = core::updateBestRun(profile.bestRun, start, end);
 
     debugLog("attempt {:.2f}% -> {:.2f}% ({:.1f}s): outcome={} run={} session={} rule='{}'", start, end, timePlayed,
@@ -293,7 +323,8 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     core::Cursor cursor = rec.cursorBefore;
     bool const passed = rec.result.outcome == core::AttemptOutcome::SessionPassed ||
                         rec.result.outcome == core::AttemptOutcome::RunCompleted;
-    if (passed && core::cursorExists(profile.runs, cursor)) {
+    if (passed && core::cursorExists(profile.runs, cursor) && rec.result.runIndex == cursor.runIndex &&
+        rec.result.sessionIndex == cursor.sessionIndex) {
         auto const& cs = profile.runs[cursor.runIndex].sessions[cursor.sessionIndex];
         bool const runClosed = core::isRunDeepChecked(profile.runs[cursor.runIndex]);
         if (runClosed) {
@@ -306,9 +337,37 @@ AttemptRecord ZetStore::recordAttempt(Profile& profile, float start, float end, 
     rec.cursorAfter = cursor;
     rec.cursorMoved = cursor != rec.cursorBefore;
     profile.cursor = cursor;
-    touch(profile, false); // no disk write per death (Android storage), see flushIfStale
+    // New profile-wide or run-scoped bests, and newly completed runs, must
+    // survive a restart; ordinary attempt updates remain throttled.
+    touch(profile, rec.newBestRun || rec.result.newBestAttempt ||
+                       rec.result.outcome == core::AttemptOutcome::RunCompleted);
     notifyChanged();
     return rec;
+}
+
+core::SessionCompletionResult ZetStore::completeSession(Profile& profile, core::Cursor target,
+                                                       core::CompletionSource source, std::time_t now) {
+    core::SessionCompletionResult result;
+    result.sessionIndex = target.sessionIndex;
+    result.source = source;
+    if (!core::cursorExists(profile.runs, target)) return result;
+
+    core::Cursor const cursorBefore = cursorOf(profile);
+    result = core::completeSession(profile.runs[static_cast<std::size_t>(target.runIndex)], target.sessionIndex, source, now);
+    if (!result.completedNow) return result;
+
+    core::Cursor cursor = cursorBefore;
+    if (result.runCompleted) {
+        cursor = core::defaultCursor(profile.runs, direction());
+    } else if (cursorBefore == target && autoJumpEnabled() && autoProgression()) {
+        cursor = core::advanceAfterPass(profile.runs, target, direction());
+    }
+    profile.cursor = core::sanitizeCursor(profile.runs, cursor, direction());
+    // Completion state and manual provenance must survive app restarts as soon
+    // as they are acknowledged, not only at the next attempt or level exit.
+    touch(profile, true);
+    notifyChanged();
+    return result;
 }
 
 core::Cursor ZetStore::cursorOf(Profile& profile) {
@@ -337,8 +396,7 @@ void ZetStore::restartSession(Profile& profile) {
     auto c = cursorOf(profile);
     if (!core::cursorExists(profile.runs, c)) return;
     auto& run = profile.runs[c.runIndex];
-    core::restartSession(run.sessions[c.sessionIndex]);
-    run.checked = false;
+    core::restartSession(run, static_cast<std::size_t>(c.sessionIndex));
     profile.cursor = core::sanitizeCursor(profile.runs, c, direction());
     touch(profile, true);
     notifyChanged();
@@ -374,11 +432,10 @@ core::Run const* ZetStore::currentRun(Profile& profile) {
 }
 
 bool ZetStore::markRecapSent(Profile& profile, std::string const& key) {
-    if (std::find(profile.recentRecapKeys.begin(), profile.recentRecapKeys.end(), key) != profile.recentRecapKeys.end())
-        return false;
-    profile.recentRecapKeys.push_back(key);
-    if (profile.recentRecapKeys.size() > 64) profile.recentRecapKeys.erase(profile.recentRecapKeys.begin());
-    touch(profile, false);
+    if (!core::claimRecapKey(profile.recentRecapKeys, key)) return false;
+    // Completion recaps are rare; persist the dedupe claim before queuing a
+    // webhook so a repeated completion callback or fast restart cannot resend.
+    touch(profile, true);
     return true;
 }
 
@@ -449,12 +506,15 @@ ccColor3B ZetStore::hudColor() const { return Mod::get()->getSettingValue<ccColo
 float ZetStore::hudScale() const { return std::clamp(static_cast<float>(Mod::get()->getSettingValue<double>("hud-scale")), .3f, .8f); }
 bool ZetStore::showIndicators() const { return Mod::get()->getSettingValue<bool>("show-indicators"); }
 ccColor3B ZetStore::indicatorColor() const { return Mod::get()->getSettingValue<ccColor3B>("indicator-color"); }
+std::string ZetStore::goalLabel() const { return Mod::get()->getSettingValue<std::string>("goal-label"); }
 bool ZetStore::showPauseButton() const { return Mod::get()->getSettingValue<bool>("show-pause-button"); }
 void ZetStore::setShowHud(bool v) { Mod::get()->setSettingValue<bool>("show-hud", v); }
 void ZetStore::setHudPositionName(std::string const& name) { Mod::get()->setSettingValue<std::string>("hud-position", name); }
 void ZetStore::setHudColor(ccColor3B c) { Mod::get()->setSettingValue<ccColor3B>("hud-color", c); }
 void ZetStore::setShowIndicators(bool v) { Mod::get()->setSettingValue<bool>("show-indicators", v); }
 void ZetStore::setIndicatorColor(ccColor3B c) { Mod::get()->setSettingValue<ccColor3B>("indicator-color", c); }
+void ZetStore::setGoalLabel(std::string const& text) { Mod::get()->setSettingValue<std::string>("goal-label", text); }
+void ZetStore::resetGoalLabel() { this->setGoalLabel(DEFAULT_GOAL_LABEL); }
 void ZetStore::setShowPauseButton(bool v) { Mod::get()->setSettingValue<bool>("show-pause-button", v); }
 void ZetStore::setDiscordEnabled(bool v) { Mod::get()->setSettingValue<bool>("discord-enabled", v); }
 void ZetStore::setDiscordAutoRecap(bool v) { Mod::get()->setSettingValue<bool>("discord-auto-recap", v); }

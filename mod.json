@@ -8,9 +8,9 @@
   },
   "id": "kaito.zetkrieg",
   "name": "Zetkrieg",
-  "version": "v1.1.0",
+  "version": "v1.1.5",
   "developer": "KaitoShin0",
-  "description": "Blitzkrieg-style run & session tracker with Auto Jump and Discord recaps",
+  "description": "Blitzkrieg-style run tracker with reliable session completion, manual checks, Auto Jump, and Discord recaps",
   "tags": [
     "gameplay",
     "interface",
@@ -37,8 +37,8 @@
     },
     "show-notifications": {
       "type": "bool",
-      "name": "Show run notifications",
-      "description": "Show a small notification when a session is passed or a run is completed.",
+      "name": "Show session and run toasts",
+      "description": "Show a brief in-game toast when a session or run is completed.",
       "default": true
     },
     "auto-jump-title": {
@@ -89,7 +89,7 @@
     "discord-auto-recap": {
       "type": "bool",
       "name": "Automatically Send Recap",
-      "description": "Send a recap when a session is passed for the first time and when a run is completed.",
+      "description": "Automatically send one Discord recap when every enabled session in a run is completed automatically or manually.",
       "default": true,
       "enable-if": "discord-enabled"
     },
@@ -100,7 +100,7 @@
     "show-hud": {
       "type": "bool",
       "name": "Session info during gameplay",
-      "description": "Show RUN, SESSION, the session range and your best run on screen while playing.",
+      "description": "Show RUN, SESSION, and the session range on screen while playing.",
       "default": true
     },
     "hud-position": {
@@ -139,14 +139,22 @@
     },
     "show-indicators": {
       "type": "bool",
-      "name": "Session markers on the progress bar",
-      "description": "Mark the end of every session of the current run on the level progress bar and highlight the current session.",
+      "name": "Active session goal marker",
+      "description": "Show only the active session's goal on the level progress bar with an editable label and pointer below it.",
       "default": true
     },
     "indicator-color": {
       "type": "color",
       "name": "Session marker color",
+      "description": "Colors the goal line and pointer and sets the base tint for the label's highlight gradient.",
       "default": "#ffd700",
+      "enable-if": "show-indicators"
+    },
+    "goal-label": {
+      "type": "string",
+      "name": "Session goal label",
+      "description": "Text shown directly below the active session goal marker's pointer.",
+      "default": "Goal!",
       "enable-if": "show-indicators"
     },
     "show-pause-button": {
@@ -188,11 +196,7 @@
       "default": false
     }
   },
-  "dependencies": [
-    {
-      "id": "geode.node-ids",
-      "version": ">=v1.24.0",
-      "importance": "required"
-    }
-  ]
+  "dependencies": {
+    "geode.node-ids": ">=v1.24.0"
+  }
 }

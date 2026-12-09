@@ -1,27 +1,64 @@
 # Zetkrieg
 
-**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.0
+**By: KaitoShin0** · mod id `kaito.zetkrieg` · v1.1.5
 
 **Zetkrieg** is a Geometry Dash [Geode](https://geode-sdk.org) mod that recreates the
 [Blitzkrieg](https://github.com/ZhulinskiiDanil/blitzkrieg) practice-tracker workflow and adds:
 
-1. **Advanced run & session management** – explicit current run / session cursor, restart run / restart session.
-2. **Automatic session jumping** – the start position follows the current session (forward or reverse order).
-3. **Discord session recaps** – webhook embeds with real gameplay statistics.
+1. **Reliable session completion** – frame-by-frame target crossing plus a per-session manual checklist for missed events.
+2. **Run & session management** – explicit current run / session cursor, restart run / restart session, automatic session jumping.
+3. **Discord run recaps** – automatic and manual reports with session attempts, the selected run's best attempt, and the profile-wide overall best, each with percentage-point distance.
 4. **GitHub Actions compilation** – a downloadable `.geode` file without a local toolchain.
 
 Targets **Geode 6.1.0 / Geometry Dash 2.2091**. **Android 64-bit (arm64-v8a) is the primary platform**;
 Windows, macOS, iOS and Android 32-bit are built as well.
 
+## v1.1.5 (run-scoped best attempts and clearer recaps)
+
+- Every assigned gameplay attempt updates a best attempt stored on its specific run. The attempt's actual start and furthest end stay together; a farther end wins, with a longer range as the tie-breaker.
+- **Best Run in This Run** is separate from the persistent profile-wide **Overall Best Run**. Restarting a run clears only its run-scoped best; restarting a session or manually checking a session does not create an attempt or erase it.
+- Existing v1.1.4 profiles keep their historical overall best. Their per-run best starts as **Not recorded** and fills from newly assigned attempts, because older session summaries cannot reliably reconstruct one exact attempt.
+- Automatic completion recaps and manual recaps now show both best-attempt ranges, each formatted as `start% – end% (distance%)`. Distance is `end − start` percentage points.
+- Existing frame-crossing session completion, one-time success notifications, run snapshots, manual-completion labels, and webhook branding are retained.
+
+## v1.1.4 (reliable session completion and recap controls)
+
+- Session completion is now sampled every gameplay update against the actual configured target Start Position. A below-to-at-or-above crossing completes the active session even when one frame skips past the exact target; resets re-baseline progress to avoid false positives.
+- Automatic and manual completion use the same idempotent progression operation. Completed state and manual provenance are saved immediately; manual checks do not increment Session Attempts or Run Attempts.
+- The Sessions tab has a per-session **Mark** action and shows whether a completed session was marked automatically or manually. Newly completed sessions display a short Geometry Dash toast, with duplicate completions suppressed.
+- Automatic run recaps omit **Current Session**; manually requested recaps retain it. Session result lines distinguish automatic `✓` from `| Manual ✓` completion.
+- Attempt stats stay assigned to the session matched to the active Start Position even if the session completes before the attempt ends; an unfinished attempt is not double-counted when the run closes mid-life.
+
+## v1.1.3 (Discord recap accuracy and best-attempt ranges)
+
+- Automatic Discord recaps now use the existing run-completion outcome only, with persistent duplicate protection and a queue for in-flight webhook requests. Deaths, ordinary session passes, and restarts do not trigger completed-run recaps.
+- Session rows report their own attempts through first completion; unfinished sessions show their current attempt count and **In Progress**. Run attempts and playtime are tracked independently, with legacy profile totals migrated from session counters.
+- Removed Session Start, Session End, and Session Duration from recap embeds while retaining Current Session, Run Attempts, and Run Playtime. Completion recaps use a snapshot of the run just completed, even after the cursor advances.
+- Overall Best Run reports the start and furthest progress of one attempt, compares furthest end first and range length second, and remains in the existing persistent per-level profile storage.
+- Long session lists are split into Discord fields without breaking lines; the hard embed limit is reported explicitly instead of silently truncating text.
+
+## v1.1.2 (Geometry Dash-style session goal callout)
+
+- The active-session goal keeps its existing vertical line and now places a small upward-pointing triangle and editable label directly below it, centered as one callout.
+- Uses the built-in bold `bigFont.fnt`, a restrained dark shadow, and a subtle gradient from the user-selected marker color toward a lighter highlight. The line and pointer retain the selected marker color; no external font or extra color setting is required.
+- Callout sizing fits the visible horizontal safe area, and pure layout tests cover the line/pointer/text order and edge fitting across phone, tablet, and desktop aspect ratios.
+
+## v1.1.1 (HUD polish and lifecycle hardening)
+
+- The in-game session HUD is now a compact three-line RUN / SESSION / RANGE block; the redundant BEST RUN line is removed without changing best-run tracking, persistence, or the existing Discord recap output.
+- HUD labels restore their visible opacity/scale/position at event-driven refreshes, and the existing HUD node is retained and reattached if a parent change is detected during a reset or start-position switch. The HUD is not recreated per frame.
+- The HUD relayouts on screen-size changes, keeps mobile-safe bounds, and uses a restrained dark shadow for contrast.
+- The original disappearing-text report still needs in-game confirmation; the lifecycle changes are preventive hardening rather than a verified root-cause fix.
+
 ## v1.1.0 (new features + fixes)
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| Session markers on the progress bar | `src/ui/ProgressMarkers.hpp`, `HudLayout.hpp::buildMarkers` | Children of `PlayLayer::m_progressBar`; one marker per session end of the current run, current session banded; close ends merged; color setting `indicator-color` |
+| Active session goal marker | `src/ui/ProgressMarkers.hpp`, `HudLayout.hpp::resolveSessionGoalPercent` | One marker for the selected session, matched to the loaded level's actual Start Positions; editable persistent `Goal!` label follows the marker color; old marker UI is replaced on refresh |
 | Movable pause-menu button | `src/ui/DragLogoMenu.*` | 6 pt drag threshold, clamped to the screen, saved as window fractions (`logo-position`), hide via `show-pause-button`, reset in the Display tab |
-| In-game session info | `src/ui/SessionHud.*`, `HudLayout.hpp::placeHud` | RUN / SESSION / range / BEST RUN; 6 positions (`hud-position`), color (`hud-color`), size (`hud-scale`); event driven |
+| In-game session info | `src/ui/SessionHud.*`, `HudLayout.hpp::placeHud` | RUN / SESSION / range / BEST RUN; 6 anchor-correct positions (`hud-position`), color (`hud-color`), size (`hud-scale`); responsive safe margins; event driven |
 | Best run | `Progression.hpp::BestRun` | Higher end wins, equal end → longer range, never overwritten by a worse attempt; stored per profile |
-| Display tab | `src/ui/ZetkriegPopup.cpp` | Toggles, position cycler, color pickers (`geode::ColorPickPopup`), All Settings |
+| Display tab | `src/ui/ZetkriegPopup.cpp` | Toggles, position cycler, editable goal text with reset, color pickers (`geode::ColorPickPopup`), All Settings |
 
 Fixes: the Sessions list was positioned by its center (Geode 6 `ScrollLayer` anchor) and spilled outside the popup;
 the pause button fell back to a fixed spot because Node IDs was not installed (`geode.node-ids` is now a dependency).
@@ -61,10 +98,7 @@ Run 3: 0→75, 25→100
 Run 4: 0→100
 ```
 
-Every attempt is assigned to **exactly one session of the first open run** using Blitzkrieg's rules
-(touched sessions → passable sessions preferred (nearest start, smaller `from`, smaller session) → otherwise
-best proportional coverage). A session becomes *passed* when an attempt covers it completely; a run is
-completed when every enabled session is passed.
+Every attempt is assigned to **exactly one session**: when the active Start Position matches an unfinished session, that session is frozen for the attempt's stats; otherwise the existing first-open-run touched/coverage selector is used. During play, the tracker samples continuous progress and immediately marks that session complete when progress crosses its configured target Start Position. The Sessions tab's manual **Mark** action uses the same completion operation. A run is complete when every enabled session has been completed automatically or manually.
 
 ## Quick start
 
@@ -83,7 +117,7 @@ The pause menu and the level info page replace the practice bar with the Zetkrie
 ### Run & session management (Run / Sessions tabs)
 * Current run number, current session number, total sessions, session start → end, best progress.
 * Attempts and playtime per session, per run and for the whole profile; best attempt from 0%.
-* **Prev / Next** session (relative to the navigation order), **Select** any session, enable / disable sessions.
+* **Prev / Next** session (relative to the navigation order), **Select** any session, **Mark** a session manually complete, enable / disable sessions.
 * **Restart Session** and **Restart Run** (confirmation required).
 * Everything is persisted immediately in the mod's save data.
 
@@ -100,12 +134,15 @@ The pause menu and the level info page replace the practice bar with the Zetkrie
 
 ### Discord recaps (Discord tab / mod settings)
 * **Enable Discord Integration**, **Webhook URL**, **Automatically Send Recap**, **Send Recap Now**, **Test Webhook**.
-* Automatic recaps are sent when a session is passed for the first time and when a run is completed;
-  each event is sent once (duplicate protection key stored in the profile).
-* The embed contains: level name, run number, completed sessions, total attempts, total playtime,
-  best progress per session, overall best run, session start / end time and duration.
-* Requests are asynchronous (`geode::async::TaskHolder` + `web::WebRequest`), invalid URLs are rejected
-  before sending, network / HTTP errors are reported in-game, the URL is never logged.
+* Automatic recaps fire once when every enabled session in a run is complete, whether by live target crossing
+  or manual correction; deaths, ordinary restarts, and session changes alone do not send a recap. A persistent
+  completion-sequence key prevents duplicate sends, and auto recaps queue behind an in-flight request.
+* The embed reports the completed run's own totals, each session's actual attempts and status (`✓`,
+  `| Manual ✓`, or **In Progress**), the profile-wide best single-attempt `from → to` range, Run Attempts,
+  Run Playtime, and completion status. **Current Session** is included only in manually requested recaps;
+  session start/end/duration remain omitted.
+* Requests remain asynchronous (`geode::async::TaskHolder` + `web::WebRequest`); invalid URLs are
+  rejected before sending, network / HTTP errors are reported in-game, and the webhook URL is never logged.
 
 ### Blitzkrieg behaviour kept
 Attempt tracking on `resetLevel` / `destroyPlayer` / `levelComplete`, one-attempt-one-session assignment,
@@ -115,24 +152,22 @@ pause menu and end screen.
 
 ## Installation
 
-1. Download `kaito.zetkrieg.geode` from the **Actions** artifacts or from **Releases**.
-2. Put it into `<Geometry Dash>/geode/mods/` (or open it with Geode: *Geode → Mods → Install from file*).
+1. Download the **`zetkrieg-android64`** artifact from Actions (or `kaito.zetkrieg.geode` from a Release) and, if downloaded as an artifact ZIP, extract that outer ZIP first.
+2. Put `kaito.zetkrieg.geode` into `<Geometry Dash>/geode/mods/` or choose it in *Geode → Mods → Install from file*.
 3. Start the game.
 
 ## Building with GitHub Actions (no local toolchain)
 
-1. Push this repository to GitHub (the files of this folder must be at the repository root).
-2. Open **Actions → Build Zetkrieg → Run workflow**.
-3. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
-4. Download the **zetkrieg-android64** artifact – it contains `kaito.zetkrieg.geode` for Android 64-bit.
-   The **zetkrieg-geode** artifact (job `package`) contains every platform that built.
-5. To publish a release: `git tag v1.0.1 && git push origin v1.0.1` → a GitHub Release with the `.geode` file is created
-   (only when every platform built).
+1. Open **Actions → Build Zetkrieg → Run workflow** (pushes and pull requests also run CI).
+2. Wait for `core-tests` and **`Android64 (arm64-v8a) - primary`**.
+3. Download **`zetkrieg-android64`** for the Android-first package. The separate **`zetkrieg-geode`** artifact contains the platforms that built.
+4. A version tag matching `mod.json` (for example `v1.1.5`) creates a Release only after every platform job succeeds.
 
-The workflow uses the official `geode-sdk/build-geode-mod` action with the SDK version from `mod.json`.
-`ci/verify_geode.py` checks every package before upload: `mod.json` with the right id, the required binaries, and
-their format — the Android64 binary must be an **ELF64 AArch64 shared object** (arm64-v8a). Failed desktop builds
-turn the run red but never block the Android artifact.
+The workflow uses the official `geode-sdk/build-geode-mod` action, selects Geode SDK from `mod.json`, explicitly builds target `Android64` with the Android NDK's `arm64-v8a` ABI, and uploads the verified `.geode` file as `kaito.zetkrieg.geode`.
+
+The `dependencies` manifest field uses the Geode 6 object-map format. The old array form was still accepted by the CLI during packaging, but is not accepted by the Geode 6 runtime metadata parser; it could therefore produce a ZIP that looked like a package to build tooling but was rejected by Geode as invalid. `ci/verify_geode.py` now rejects that legacy form and validates the package root layout, manifest, referenced sprite resources, ZIP CRCs, and binary formats. Android64 artifacts must contain only the root-level `kaito.zetkrieg.android64.so`, verified as an **ELF64 little-endian AArch64 shared object** (arm64-v8a). The all-platform package uses standard DEFLATE compression so CI can CRC-check every entry.
+
+These checks verify compilation/package output, archive integrity, manifest compatibility, and the Android binary's ELF architecture. They are not a substitute for an on-device install/load test; no physical Android device or Geode Android runtime is available in this build environment, so device installation is not claimed as verified.
 
 ## Compile check without a device (what was done for v1.1.0)
 
@@ -170,7 +205,7 @@ src/net/DiscordRecap.*        webhook sending
 src/ui/ZetkriegPopup.*        main popup (Run / Sessions / Auto Jump / Discord / Profile)
 src/ui/ProgressionBar.hpp
 src/utils/                    LevelKey.hpp, StartPositions.hpp
-tests/core_tests.cpp          115 checks for the core
+tests/core_tests.cpp          270 checks for the core
 resources/zk-logo.png         button sprite
 .github/workflows/build.yml   CI / release
 ```

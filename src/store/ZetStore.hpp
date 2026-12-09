@@ -22,8 +22,8 @@ struct Profile {
     bool timeBased = false;            // percentage mode used when generating
     std::vector<core::Run> runs;
     core::Cursor cursor;
-    float bestFromZero = 0.f;          // best attempt that started at 0%
-    core::BestRun bestRun;             // furthest attempt (end first, then longer range)
+    float bestFromZero = 0.f;          // retained for backward compatibility with existing profiles
+    core::BestRun bestRun;             // profile-wide best single attempt [from, to], persisted
     std::time_t createdAt = 0;
     std::vector<std::string> recentRecapKeys; // duplicate protection for auto recaps
 };
@@ -57,7 +57,13 @@ public:
 
     // --- gameplay ---
     // Assigns an attempt to the profile, applies automatic progression and saves.
-    AttemptRecord recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now);
+    // A frozen Start Position target keeps stats on the session being played if
+    // progress crossing completes it before the attempt later ends.
+    AttemptRecord recordAttempt(Profile& profile, float start, float end, float timePlayed, std::time_t now,
+                                int trackedRunIndex = -1, int trackedSessionIndex = -1,
+                                bool completedDuringAttempt = false);
+    core::SessionCompletionResult completeSession(Profile& profile, core::Cursor target,
+                                                  core::CompletionSource source, std::time_t now);
 
     // Cursor helpers (always sanitized).
     core::Cursor cursorOf(Profile& profile);
@@ -100,13 +106,18 @@ public:
     float hudScale() const;
     bool showIndicators() const;
     cocos2d::ccColor3B indicatorColor() const;
+    std::string goalLabel() const;
     bool showPauseButton() const;
     void setShowHud(bool v);
     void setHudPositionName(std::string const& name);
     void setHudColor(cocos2d::ccColor3B c);
     void setShowIndicators(bool v);
     void setIndicatorColor(cocos2d::ccColor3B c);
+    void setGoalLabel(std::string const& text);
+    void resetGoalLabel();
     void setShowPauseButton(bool v);
+
+    static constexpr char const* DEFAULT_GOAL_LABEL = "Goal!";
 
     void setAutoJumpEnabled(bool v);
     void setAutoProgression(bool v);

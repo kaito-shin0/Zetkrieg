@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,9 +61,17 @@ inline Rect pauseButtonRect(float winW, float winH) {
 inline Rect practiceButtonsRect(float winW) { return {winW - 130.f, 0.f, 130.f, PRACTICE_BUTTONS_HEIGHT}; }
 
 struct HudPlacement {
-    Rect rect;            // where the HUD block ends up (bottom-left origin)
+    Rect rect;            // rendered HUD bounds in bottom-left screen coordinates
     float anchorX = 0.f;  // 0 = left aligned lines, .5 = centered, 1 = right aligned
-    float anchorY = 1.f;  // 1 = block hangs from its top edge, 0 = grows upwards
+    float anchorY = 1.f;  // 1 = node hangs from its top edge, 0 = grows upwards
+
+    // CCNode::setPosition refers to the point selected by its anchor. These
+    // helpers keep that transform consistent with `rect` for every position.
+    float nodePositionX() const { return rect.x + anchorX * rect.w; }
+    float nodePositionY() const { return rect.y + anchorY * rect.h; }
+    Rect boundsFromNodeAnchor() const {
+        return {nodePositionX() - anchorX * rect.w, nodePositionY() - anchorY * rect.h, rect.w, rect.h};
+    }
 };
 
 // Places a HUD block of size (w, h) for the given position. The block never
@@ -101,38 +110,70 @@ inline HudPlacement placeHud(float winW, float winH, HudPosition pos, float w, f
 }
 
 // ---------------------------------------------------------------------------
-// Progress bar markers: one marker per session end of the current run.
-// Ends closer than `minGapPercent` are merged into one (slightly wider) marker
-// so that dense start positions never draw overlapping markers.
+// Progress-bar goal: resolve only the selected session's end against the
+// actual Start Positions in the loaded level. A stale profile must not draw a
+// marker at a position that no longer exists. 100% is the level-end goal and
+// does not require a StartPosObject.
 // ---------------------------------------------------------------------------
-struct Marker {
-    float percent = 0.f; // 0..100
-    int merged = 1;      // how many session ends share this marker
-    bool current = false; // the current session ends here
-};
+inline std::optional<float> resolveSessionGoalPercent(float sessionGoal, std::vector<float> const& actualStartPositions,
+                                                      float tolerance = 0.3f) {
+    if (!std::isfinite(sessionGoal)) return std::nullopt;
+    float const goal = std::clamp(sessionGoal, 0.f, 100.f);
+    if (goal >= 99.95f) return 100.f;
+    if (goal <= 0.05f) return std::nullopt;
 
-inline std::vector<Marker> buildMarkers(std::vector<float> ends, float currentEnd, float minGapPercent) {
-    std::vector<Marker> out;
-    std::vector<float> clean;
-    for (float e : ends) {
-        if (!std::isfinite(e)) continue;
-        if (e <= 0.05f || e >= 99.95f) continue; // the bar edges are not markers
-        clean.push_back(std::clamp(e, 0.f, 100.f));
-    }
-    std::sort(clean.begin(), clean.end());
-    for (float e : clean) {
-        bool const isCurrent = std::fabs(e - currentEnd) < 0.01f;
-        if (!out.empty() && e - out.back().percent < minGapPercent) {
-            Marker& m = out.back();
-            // keep the merged marker centered between the ends it represents
-            m.percent = (m.percent * static_cast<float>(m.merged) + e) / static_cast<float>(m.merged + 1);
-            m.merged++;
-            m.current = m.current || isCurrent;
-        } else {
-            out.push_back({e, 1, isCurrent});
+    float const maxDistance = std::max(0.f, tolerance);
+    float bestDistance = maxDistance;
+    std::optional<float> resolved;
+    for (float percent : actualStartPositions) {
+        if (!std::isfinite(percent)) continue;
+        float const candidate = std::clamp(percent, 0.f, 100.f);
+        if (candidate <= 0.05f) continue; // the level start is not a useful goal marker
+        float const distance = std::fabs(candidate - goal);
+        if (distance <= bestDistance) {
+            bestDistance = distance;
+            resolved = candidate;
         }
     }
-    return out;
+    return resolved;
+}
+
+// A compact callout attached to the lower end of the progress-bar marker.
+// Cocos2d uses a bottom-left origin, so negative y values place the pointer
+// and its label below the bar without touching the bar itself.
+inline constexpr float GOAL_MARKER_LINE_OVERHANG = 2.f;
+inline constexpr float GOAL_POINTER_HEIGHT = 4.5f;
+inline constexpr float GOAL_POINTER_HALF_WIDTH = 3.5f;
+inline constexpr float GOAL_POINTER_TEXT_GAP = 2.f;
+inline constexpr float GOAL_LABEL_EDGE_PADDING = 6.f;
+
+struct GoalCalloutLayout {
+    float centerX = 0.f;
+    float lineBottomY = 0.f;
+    float triangleTipY = 0.f;
+    float triangleBaseY = 0.f;
+    float labelCenterY = 0.f;
+    float labelScale = 0.f;
+};
+
+// Keeps the text centered on the marker and scales it only as much as needed
+// to fit inside the visible horizontal safe area (including on phone screens).
+inline GoalCalloutLayout goalCalloutLayout(float markerLocalX, float labelWidth, float labelHeight, float preferredScale,
+                                           float markerWorldX, float worldUnitsPerLocalX, float safeLeftWorldX,
+                                           float safeRightWorldX) {
+    float scale = std::max(0.f, preferredScale);
+    float const widthAtUnitScale = labelWidth * std::fabs(worldUnitsPerLocalX);
+    if (widthAtUnitScale > 0.f) {
+        float const halfRoom = std::max(0.f, std::min(markerWorldX - safeLeftWorldX, safeRightWorldX - markerWorldX));
+        float const maxScale = (2.f * halfRoom) / widthAtUnitScale;
+        scale = std::min(scale, maxScale);
+    }
+
+    float const lineBottomY = -GOAL_MARKER_LINE_OVERHANG;
+    float const triangleTipY = lineBottomY;
+    float const triangleBaseY = triangleTipY - GOAL_POINTER_HEIGHT;
+    float const labelCenterY = triangleBaseY - GOAL_POINTER_TEXT_GAP - labelHeight * scale * .5f;
+    return {markerLocalX, lineBottomY, triangleTipY, triangleBaseY, labelCenterY, scale};
 }
 
 } // namespace zetkrieg::ui::layout

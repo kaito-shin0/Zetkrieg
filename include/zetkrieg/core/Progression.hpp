@@ -53,8 +53,9 @@ struct Session {
     float bestRunFrom = 0.f;
     float bestRunTo = 0.f;
 
-    bool checked = false;   // passed at least once
+    bool checked = false;   // completed at least once
     bool consider = true;   // included in progression (user can disable)
+    bool completedManually = false; // source is preserved in saved profiles and recaps
 
     int attempts = 0;
     float timePlayed = 0.f; // seconds
@@ -66,14 +67,56 @@ struct Session {
     int completionCounter = 0;
 };
 
+// A best attempt is one indivisible [from, to] progress range. The furthest
+// endpoint wins; equal endpoints prefer the longer range. This type is used
+// both for profile-wide history and for an individual progression run.
+struct BestRun {
+    float from = 0.f;
+    float to = 0.f;
+    bool valid() const { return to > from + EPS; }
+};
+
+inline bool isBetterRun(float from, float to, BestRun const& current) {
+    if (!(std::isfinite(from) && std::isfinite(to))) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
+    // Keep the values from the same attempt; a backwards/invalid range is not
+    // repaired by swapping endpoints, which could invent a better result.
+    if (to <= from + EPS) return false;
+    if (!current.valid()) return true;
+    if (to > current.to + EPS) return true;
+    if (to < current.to - EPS) return false;
+    return (to - from) > (current.to - current.from) + EPS;
+}
+
+// Updates `current` when the attempt is better; returns true when it changed.
+inline bool updateBestRun(BestRun& current, float from, float to) {
+    if (!std::isfinite(from) || !std::isfinite(to)) return false;
+    from = std::clamp(from, 0.f, 100.f);
+    to = std::clamp(to, 0.f, 100.f);
+    if (!isBetterRun(from, to, current)) return false;
+    current.from = from;
+    current.to = to;
+    return true;
+}
+
 // A Run is an ordered list of sessions.
 struct Run {
     std::string id;
     int number = 0; // 1-based
     bool checked = false;
+    // Run-wide totals are counted once per assigned attempt, independently of
+    // the per-session counters used by the recap.
+    int attempts = 0;
+    double timePlayed = 0.0;
+    // Monotonic across explicit restarts so completed-run recap IDs stay unique.
     int completionCounter = 0;
+    // Best actual attempt assigned to this run, independent of profile history.
+    BestRun bestAttempt;
     std::vector<Session> sessions;
 };
+
+enum class CompletionSource { Automatic, Manual };
 
 enum class Direction { Forward, Reverse };
 
@@ -81,6 +124,15 @@ using IdGenerator = std::function<std::string()>;
 
 inline bool nearlyEqual(float a, float b, float eps = EPS) {
     return std::fabs(a - b) < eps;
+}
+
+// True when a monotonic progress sample moves from below a target to at or
+// beyond it. Inclusive crossing (rather than equality) handles frame-to-frame
+// jumps over the target without ever requiring a sample at the exact percent.
+inline bool crossedProgressTarget(float previous, float current, float target) {
+    if (!(std::isfinite(previous) && std::isfinite(current) && std::isfinite(target))) return false;
+    if (current < previous) return false;
+    return previous < target && current >= target;
 }
 
 // Sorts, clamps to [0,100], removes near-duplicates and guarantees 0 and 100.
@@ -145,6 +197,25 @@ inline int firstOpenRunIndex(std::vector<Run> const& runs) {
     for (std::size_t i = 0; i < runs.size(); ++i)
         if (!isRunDeepChecked(runs[i])) return static_cast<int>(i);
     return -1;
+}
+
+// Finds the unchecked session whose configured start is the active Start
+// Position. Generated runs have unique starts, so the closest match is stable
+// even when the game reports a position with a small rounding difference.
+inline int sessionIndexForStart(Run const& run, float startPercent, float tolerance = 0.3f) {
+    if (!std::isfinite(startPercent)) return -1;
+    int bestIndex = -1;
+    float bestDistance = tolerance;
+    for (std::size_t i = 0; i < run.sessions.size(); ++i) {
+        auto const& session = run.sessions[i];
+        if (!session.consider || session.checked) continue;
+        float const distance = std::fabs(session.from - startPercent);
+        if (distance <= bestDistance) {
+            bestDistance = distance;
+            bestIndex = static_cast<int>(i);
+        }
+    }
+    return bestIndex;
 }
 
 struct ProgressMeta {
@@ -241,6 +312,43 @@ struct AttemptWindow {
     }
 };
 
+struct SessionCompletionResult {
+    int sessionIndex = -1;
+    bool completedNow = false;
+    bool runCompleted = false;
+    CompletionSource source = CompletionSource::Automatic;
+};
+
+// The single completion path used by progress crossing, attempt completion,
+// and manual checklist confirmation. Status changes are idempotent; a manual
+// correction never changes attempt or playtime counters.
+inline SessionCompletionResult completeSession(Run& run, int sessionIndex, CompletionSource source,
+                                               std::time_t now) {
+    SessionCompletionResult result;
+    result.sessionIndex = sessionIndex;
+    result.source = source;
+    if (sessionIndex < 0 || static_cast<std::size_t>(sessionIndex) >= run.sessions.size()) return result;
+
+    Session& session = run.sessions[static_cast<std::size_t>(sessionIndex)];
+    if (source == CompletionSource::Automatic && !session.consider) return result;
+    if (session.checked) return result;
+
+    bool const wasRunComplete = isRunDeepChecked(run);
+    session.checked = true;
+    session.completedManually = source == CompletionSource::Manual;
+    session.completedAt = now;
+    session.attemptsToComplete = std::max(0, session.attempts);
+    result.completedNow = true;
+
+    bool const isNowRunComplete = isRunDeepChecked(run);
+    run.checked = isNowRunComplete;
+    if (!wasRunComplete && isNowRunComplete) {
+        run.completionCounter++;
+        result.runCompleted = true;
+    }
+    return result;
+}
+
 enum class AttemptOutcome {
     Ignored,       // not evaluated (practice ignored, cheats, no profile)
     Dropped,       // evaluated, but no session of the open run was touched
@@ -255,12 +363,17 @@ struct AttemptResult {
     int sessionIndex = -1;
     bool firstPass = false; // session was unchecked before and is checked now
     bool newBest = false;
+    bool newBestAttempt = false; // run-scoped best; may differ from profile history
     std::string reason;
 };
 
-// Assigns one attempt [start, end] to exactly one session of the first open run.
-inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float end,
-                                   float timePlayed, std::time_t now) {
+// Assigns one attempt [start, end] to exactly one session. Runtime attempts
+// that began at a configured Start Position pass their frozen session indices
+// so an immediate progress-crossing completion cannot redirect the stats to a
+// different session (or next run) when the attempt later ends.
+inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float end, float timePlayed, std::time_t now,
+                                   int preferredRunIndex = -1, int preferredSessionIndex = -1,
+                                   bool completedDuringAttempt = false) {
     AttemptResult res;
     if (!(std::isfinite(start) && std::isfinite(end))) {
         res.outcome = AttemptOutcome::Ignored;
@@ -269,53 +382,82 @@ inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float en
     }
     start = std::clamp(start, 0.f, 100.f);
     end = std::clamp(end, 0.f, 100.f);
+    // Preserve the attempt's actual endpoints for run-best comparison. The
+    // session assignment geometry below may normalize a backwards sample, but
+    // a best attempt must never be fabricated by swapping its start and end.
+    float const actualStart = start;
+    float const actualEnd = end;
     if (end < start) std::swap(start, end);
 
-    int const runIdx = firstOpenRunIndex(runs);
-    if (runIdx < 0) {
-        res.outcome = AttemptOutcome::Dropped;
-        res.reason = "every run is already completed";
-        return res;
-    }
-    Run& run = runs[static_cast<std::size_t>(runIdx)];
     AttemptWindow const w{start, end};
-
-    std::vector<Session*> touched;
-    std::vector<Session*> unchecked;
-    for (auto& s : run.sessions) {
-        if (!s.consider) continue;
-        if (!w.touches(s)) continue;
-        touched.push_back(&s);
-        if (!s.checked) unchecked.push_back(&s);
-    }
-    if (touched.empty()) {
-        res.outcome = AttemptOutcome::Dropped;
-        res.reason = "no session of the open run was touched";
-        res.runIndex = runIdx;
-        return res;
-    }
-
-    bool const fromChecked = unchecked.empty();
+    int runIdx = -1;
+    int sessionIdx = -1;
+    Session* target = nullptr;
     char const* rule = "";
-    Session* target = w.selectStatsSession(fromChecked ? touched : unchecked, fromChecked, rule);
-    if (!target) {
-        res.outcome = AttemptOutcome::Dropped;
-        res.reason = "no session could take the attempt";
-        res.runIndex = runIdx;
-        return res;
+
+    if (preferredRunIndex >= 0 && preferredSessionIndex >= 0 &&
+        static_cast<std::size_t>(preferredRunIndex) < runs.size() &&
+        static_cast<std::size_t>(preferredSessionIndex) < runs[static_cast<std::size_t>(preferredRunIndex)].sessions.size()) {
+        auto& preferredRun = runs[static_cast<std::size_t>(preferredRunIndex)];
+        auto& preferred = preferredRun.sessions[static_cast<std::size_t>(preferredSessionIndex)];
+        if (preferred.consider) {
+            runIdx = preferredRunIndex;
+            sessionIdx = preferredSessionIndex;
+            target = &preferred;
+            rule = "active Start Position";
+        }
     }
 
-    res.runIndex = runIdx;
-    res.sessionIndex = static_cast<int>(target - run.sessions.data());
-    res.reason = rule;
+    if (!target) {
+        runIdx = firstOpenRunIndex(runs);
+        if (runIdx < 0) {
+            res.outcome = AttemptOutcome::Dropped;
+            res.reason = "every run is already completed";
+            return res;
+        }
+        Run& run = runs[static_cast<std::size_t>(runIdx)];
+        std::vector<Session*> touched;
+        std::vector<Session*> unchecked;
+        for (auto& s : run.sessions) {
+            if (!s.consider || !w.touches(s)) continue;
+            touched.push_back(&s);
+            if (!s.checked) unchecked.push_back(&s);
+        }
+        if (touched.empty()) {
+            res.outcome = AttemptOutcome::Dropped;
+            res.reason = "no session of the open run was touched";
+            res.runIndex = runIdx;
+            return res;
+        }
 
-    // --- stats ---
+        bool const fromChecked = unchecked.empty();
+        target = w.selectStatsSession(fromChecked ? touched : unchecked, fromChecked, rule);
+        if (!target) {
+            res.outcome = AttemptOutcome::Dropped;
+            res.reason = "no session could take the attempt";
+            res.runIndex = runIdx;
+            return res;
+        }
+        sessionIdx = static_cast<int>(target - run.sessions.data());
+    }
+
+    Run& run = runs[static_cast<std::size_t>(runIdx)];
+    res.runIndex = runIdx;
+    res.sessionIndex = sessionIdx;
+    res.reason = rule;
+    res.newBestAttempt = updateBestRun(run.bestAttempt, actualStart, actualEnd);
+
+    // Count this gameplay attempt exactly once at the run level and once in
+    // the one session selected by the existing or frozen Start Position rule.
+    float const creditedTime = std::max(0.f, timePlayed);
+    run.attempts++;
+    run.timePlayed += creditedTime;
     target->attempts++;
-    target->timePlayed += std::max(0.f, timePlayed);
+    target->timePlayed += creditedTime;
     if (target->startedAt == 0) target->startedAt = now;
 
-    float const clippedFrom = std::max(start, target->from);
-    float const clippedTo = std::min(end, target->to);
+    float const clippedFrom = std::clamp(std::max(start, target->from), target->from, target->to);
+    float const clippedTo = std::max(clippedFrom, std::clamp(std::min(end, target->to), target->from, target->to));
     if (target->attempts == 1) {
         target->firstRunFrom = clippedFrom;
         target->firstRunTo = clippedTo;
@@ -329,22 +471,23 @@ inline AttemptResult assignAttempt(std::vector<Run>& runs, float start, float en
     }
 
     res.outcome = AttemptOutcome::Counted;
+    if (completedDuringAttempt && target->checked) {
+        // The update hook already delivered the crossing completion and toast.
+        // Native attempt-end percentages may be rounded differently, so use
+        // the frozen crossing result rather than re-testing the endpoint here.
+        if (!target->completedManually) {
+            target->completionCounter++;
+            target->attemptsToComplete = target->attempts;
+        }
+        return res;
+    }
+
     if (w.passes(*target)) {
         target->completionCounter++;
-        if (!target->checked) {
-            target->checked = true;
-            target->completedAt = now;
-            target->attemptsToComplete = target->attempts;
-            res.firstPass = true;
-        }
+        auto const completion = completeSession(run, sessionIdx, CompletionSource::Automatic, now);
+        res.firstPass = completion.completedNow;
         res.outcome = AttemptOutcome::SessionPassed;
-        if (isRunDeepChecked(run)) {
-            if (!run.checked) {
-                run.checked = true;
-                run.completionCounter++;
-                res.outcome = AttemptOutcome::RunCompleted;
-            }
-        }
+        if (completion.runCompleted) res.outcome = AttemptOutcome::RunCompleted;
     }
     return res;
 }
@@ -465,6 +608,7 @@ inline Cursor advanceAfterPass(std::vector<Run> const& runs, Cursor c, Direction
 // ---------------------------------------------------------------------------
 inline void restartSession(Session& s) {
     s.checked = false;
+    s.completedManually = false;
     s.attempts = 0;
     s.timePlayed = 0.f;
     s.firstRunFrom = s.firstRunTo = 0.f;
@@ -475,37 +619,25 @@ inline void restartSession(Session& s) {
     s.completionCounter = 0;
 }
 
+// Restarting one session clears only its own contribution to the independent
+// run totals; other sessions and the historical completion sequence survive.
+inline void restartSession(Run& run, std::size_t sessionIndex) {
+    if (sessionIndex >= run.sessions.size()) return;
+    Session& session = run.sessions[sessionIndex];
+    run.attempts = std::max(0, run.attempts - session.attempts);
+    run.timePlayed = std::max(0.0, run.timePlayed - static_cast<double>(session.timePlayed));
+    restartSession(session);
+    run.checked = false;
+}
+
 inline void restartRun(Run& r) {
     r.checked = false;
-    r.completionCounter = 0;
+    r.attempts = 0;
+    r.timePlayed = 0.0;
+    r.bestAttempt = {};
+    // completionCounter deliberately remains monotonic: a restarted run is a
+    // new completion event and must not reuse an earlier Discord dedupe key.
     for (auto& s : r.sessions) restartSession(s);
-}
-
-// ---------------------------------------------------------------------------
-// Best run (profile wide): the attempt that reached the furthest percentage.
-// Ties on the end percentage are broken by the longer range (smaller start).
-// ---------------------------------------------------------------------------
-struct BestRun {
-    float from = 0.f;
-    float to = 0.f;
-    bool valid() const { return to > from + EPS; }
-};
-
-inline bool isBetterRun(float from, float to, BestRun const& current) {
-    if (!(std::isfinite(from) && std::isfinite(to))) return false;
-    if (to <= from + EPS) return false;
-    if (!current.valid()) return true;
-    if (to > current.to + EPS) return true;
-    if (to < current.to - EPS) return false;
-    return (to - from) > (current.to - current.from) + EPS;
-}
-
-// Updates `current` when the attempt is better; returns true when it changed.
-inline bool updateBestRun(BestRun& current, float from, float to) {
-    if (!isBetterRun(from, to, current)) return false;
-    current.from = std::clamp(from, 0.f, 100.f);
-    current.to = std::clamp(to, 0.f, 100.f);
-    return true;
 }
 
 inline std::string formatPercent2(float v) {
@@ -523,12 +655,7 @@ struct Totals {
 };
 
 inline Totals runTotals(Run const& r) {
-    Totals t;
-    for (auto const& s : r.sessions) {
-        t.attempts += s.attempts;
-        t.timePlayed += s.timePlayed;
-    }
-    return t;
+    return {r.attempts, r.timePlayed};
 }
 
 inline Totals profileTotals(std::vector<Run> const& runs) {

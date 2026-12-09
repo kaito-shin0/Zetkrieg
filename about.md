@@ -8,9 +8,9 @@ start positions of the level, every attempt is tracked automatically and assigne
 ## Zetkrieg adds
 - **Run & session management** - current run / session, restart run, restart session, select or disable sessions.
 - **Auto Jump** - the start position follows the current session (forward or reverse order, optional automatic progression).
-- **Session markers** on the level progress bar and an **in-game session info** display (RUN, SESSION, range, BEST RUN) in six positions, both with customizable colors.
+- **Session markers** on the level progress bar and an **in-game session info** display (RUN, SESSION, range) in six positions, both with customizable colors.
 - **Movable pause-menu button** - drag it anywhere, the position is remembered.
-- **Discord recaps** - webhook embeds with attempts, playtime, best progress per session and the overall best run.
+- **Discord recaps** - webhook embeds with attempts, playtime, the best attempt in the selected run and the historical overall best run, each with its percentage-point distance.
 
 ## How to use
 1. Pause a level that has start positions and press the round **Zetkrieg** button.
